@@ -1,20 +1,27 @@
-﻿param(
-    [string]$DefaultSkin = "zipzippipe-gemini"
+param(
+    [string]$DefaultSkin = "zipzippipe-gemini",
+    [string]$Python = "",
+    [string]$Pythonw = ""
 )
 
 $RepoRoot = (Resolve-Path "$PSScriptRoot\..").Path
 $SrcPlugin = Join-Path $RepoRoot "adapters\antigravity-plugin"
 $DstPlugin = Join-Path $env:USERPROFILE ".gemini\config\plugins\ai-ide-companion"
 
-$PythonExe = "C:\ProgramData\Miniconda3\python.exe"
-$PythonwExe = "C:\ProgramData\Miniconda3\pythonw.exe"
-if (-not (Test-Path $PythonExe)) {
-    $cmd = Get-Command python -ErrorAction SilentlyContinue
-    if ($cmd) { $PythonExe = $cmd.Source } else { $PythonExe = "python" }
+function Resolve-PythonCandidate([string]$Explicit, [string]$Name) {
+    if ($Explicit -and (Test-Path $Explicit)) { return $Explicit }
+    $runtime = Join-Path $RepoRoot "runtime\python\$Name"
+    if (Test-Path $runtime) { return $runtime }
+    $cmd = Get-Command $Name -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $null
 }
-if (-not (Test-Path $PythonwExe)) {
-    $cmdw = Get-Command pythonw -ErrorAction SilentlyContinue
-    if ($cmdw) { $PythonwExe = $cmdw.Source } else { $PythonwExe = $PythonExe }
+
+$PythonExe = Resolve-PythonCandidate $Python "python.exe"
+$PythonwExe = Resolve-PythonCandidate $Pythonw "pythonw.exe"
+if (-not $PythonwExe) { $PythonwExe = $PythonExe }
+if (-not $PythonExe) {
+    throw "没找到 Python。装一个 Python 3.10+ 并勾选 Add to PATH，或用 -Python <路径> 指定。"
 }
 
 if (Test-Path $DstPlugin) {

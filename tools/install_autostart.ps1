@@ -1,13 +1,26 @@
-param()
+param(
+    [string]$Pythonw = ""
+)
 
 $RepoRoot = (Resolve-Path "$PSScriptRoot\..").Path
 $WatchdogScript = Join-Path $RepoRoot "engine\antigravity_watchdog.py"
 
-$Pythonw = "C:\ProgramData\Miniconda3\pythonw.exe"
-if (-not (Test-Path $Pythonw)) {
+function Resolve-Pythonw([string]$Explicit) {
+    if ($Explicit -and (Test-Path $Explicit)) { return $Explicit }
+    $runtime = Join-Path $RepoRoot "runtime\python\pythonw.exe"
+    if (Test-Path $runtime) { return $runtime }
     $cmd = Get-Command pythonw -ErrorAction SilentlyContinue
-    if ($cmd) { $Pythonw = $cmd.Source } else { $Pythonw = "pythonw.exe" }
+    if ($cmd) { return $cmd.Source }
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if ($py) { return $py.Source }
+    return $null
 }
+
+$PythonwExe = Resolve-Pythonw $Pythonw
+if (-not $PythonwExe) {
+    throw "没找到 Python。装一个 Python 3.10+ 并勾选 Add to PATH，或用 -Pythonw <路径> 指定。"
+}
+$Pythonw = $PythonwExe
 
 $StartupDir = [Environment]::GetFolderPath("Startup")
 $VbsPath = Join-Path $StartupDir "AI-IDE-Companion-Watchdog.vbs"

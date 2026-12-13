@@ -18,8 +18,14 @@ import urllib.request
 from pathlib import Path
 from typing import Optional
 
-PORT = 18765
-DEFAULT_SKIN = "zipzippipe-gemini"
+_ENGINE_DIR = Path(__file__).resolve().parent
+if str(_ENGINE_DIR) not in sys.path:
+    sys.path.insert(0, str(_ENGINE_DIR))
+
+import config as companion_config  # noqa: E402
+
+PORT = int(companion_config.DEFAULTS["port"])
+DEFAULT_SKIN = str(companion_config.load_config().get("skin") or "default")
 CHECK_INTERVAL_SEC = 3.0
 
 
@@ -81,7 +87,7 @@ def _send_unregister(port: int = PORT) -> None:
 
 
 def _load_default_skin(root: Path) -> str:
-    prefs = root / "engine" / ".companion_prefs.json"
+    prefs = companion_config.prefs_file()
     if prefs.is_file():
         try:
             s = json.loads(prefs.read_text(encoding="utf-8")).get("default_skin")

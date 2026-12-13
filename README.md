@@ -10,17 +10,32 @@
 ai-ide-companion/
 ├── core/                         # 唯一解析层：transcript.jsonl → 归一化事件流（不依赖 Qt / 桌宠 / 皮肤）
 │   └── transcript.py
-├── engine/                       # 透明底层引擎 (Python + PyQt6 + 零依赖 HTTP/WS Hub)
+├── engine/                       # 透明底层引擎 (Python + PyQt6 + 零依赖 HTTP Hub)
+│   ├── config.py                 #   唯一配置与路径入口（默认值 / config.json / 环境变量 / 命令行）
+│   ├── hub_server.py             #   本地 JSON 总线（127.0.0.1:18765）
+│   ├── main.py                   #   进程入口：解析参数、起 Hub、开窗口
+│   ├── pet_window.py             #   窗口：渲染循环、拖拽、右键菜单入口
+│   ├── pet_paint.py              #   绘制：状态特效、脚底状态条、占位猫
+│   ├── pet_menu.py               #   右键菜单
+│   ├── rigged_pet.py             #   2.5D 骨骼皮肤渲染
+│   ├── live2d_canvas.py          #   Live2D 皮肤渲染
+│   ├── slot_loader.py            #   皮肤加载与校验
+│   ├── bubble_widget.py          #   气泡
+│   └── rig_layout.py             #   裁剪部件的画布→目标矩形换算
 ├── adapters/
-│   └── antigravity/              # 独立反重力 IDE 扩展：只负责找 Python、起进程、发心跳
+│   ├── antigravity/              # 独立反重力 IDE 扩展：只负责找 Python、起进程、发心跳
+│   └── antigravity-plugin/       # 反重力 2.0 插件包（会话开始自动拉起）
 ├── slots/
-│   └── pet/                      # 桌宠换皮插槽目录（默认极简占位 + 自定义皮肤包）
-├── tests/                        # 真实 transcript 回放测试 + 桥映射测试 + JS 运行时测试
+│   └── pet/                      # 桌宠换皮插槽目录（每个子目录一个皮肤）
+├── tests/                        # 真实 transcript 回放测试 + 桥映射测试 + 配置测试 + JS 运行时测试
+├── docs/
+│   └── architecture.md           # 分层、协议、扩展方式（加适配器 / 加皮肤）
 ├── protocol/
 │   └── schema.json               # 标准 JSON 总线协议（预留多宠/双子星扩展位）
 └── tools/
     ├── demo_simulator.py         # 一键模拟调试工具（测试 5 种状态、气泡、心跳退出）
-    └── slim_assets.py            # 资产瘦身：骨骼部件裁到实际不透明区域并回写 box
+    ├── slim_assets.py            # 资产瘦身：骨骼部件裁到实际不透明区域并回写 box
+    └── install_*.ps1             # 安装脚本：扩展、2.0 插件、开机自启
 ```
 
 ## 架构：一份解析，多方订阅
@@ -64,6 +79,16 @@ node --test tests/js/test_runtime.mjs
 4. `PATH` 上的 `pythonw` / `python` / `python3`
 5. 常见安装位置（Miniconda / Anaconda / 官网 Python / `%LOCALAPPDATA%\Programs\Python`）
 
+## 配置
+
+所有默认值集中在 `engine/config.py`，优先级从低到高：代码默认值 → `config.json` → 环境变量 → 命令行参数。
+
+- 用户配置：`%APPDATA%\ai-ide-companion\config.json`（Windows）
+- 用户偏好（气泡开关、缩放、配额提醒间隔、5h 预算）：`%APPDATA%\ai-ide-companion\prefs.json`，旧版 `engine/.companion_prefs.json` 会自动迁移
+- 环境变量：`AI_IDE_COMPANION_HOST`、`AI_IDE_COMPANION_PORT`、`AI_IDE_COMPANION_SKIN`、`AI_IDE_COMPANION_PYTHON`
+
+`config.json` 支持这些键：`host`、`port`、`skin`、`brain_dir`、`quota_snapshot_file`、`skins_dir`、`heartbeat_timeout`、`quota_report_interval_min`、`budget_5h_tokens`。
+
 ## 资产瘦身
 
 骨骼部件原本每张都是整画布 654×977 的 RGBA PNG（各约 900KB），其中尾巴只占 143×190、呆毛只占 125×110。
@@ -80,7 +105,7 @@ node --test tests/js/test_runtime.mjs
 ### 1. 安装引擎依赖（仅需 PyQt6）
 
 ```powershell
-cd d:\antigravity\ai-ide-companion
+cd <你的仓库目录>
 pip install -r requirements.txt
 ```
 
@@ -97,3 +122,21 @@ python tools/demo_simulator.py
 ### 3. 安装反重力 IDE 扩展（随开随关）
 
 将 `adapters/antigravity` 链接或复制到你的 Antigravity IDE / VS Code 本地扩展目录（例如 `%USERPROFILE%\.antigravity\extensions\ai-ide-companion.antigravity-adapter-0.1.0`），重启 Antigravity IDE 即可自动拉起桌宠，关闭或闪退后桌宠会在心跳超时后自动退出。
+
+也可以用脚本一次装好（扩展 + 2.0 插件 + 开机自启）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\install_extension.ps1
+powershell -ExecutionPolicy Bypass -File tools\install_agy2_plugin.ps1
+```
+
+## 文档
+
+- [docs/architecture.md](docs/architecture.md)：分层与依赖方向、事件协议、怎么加 agent 适配器、怎么加皮肤、测试方法、踩过的坑
+- [CONTRIBUTING.md](CONTRIBUTING.md)：跑测试、代码放哪儿、提交约定
+
+## 许可
+
+代码 MIT（见 [LICENSE](LICENSE)）；`slots/pet/` 下的皮肤与美术素材是 CC BY-NC-SA 4.0（见 [LICENSE-ASSETS.md](LICENSE-ASSETS.md)，每个皮肤 `skin.json` 的 `license` 字段为权威声明）。
+
+本项目是个人作品，与 Google / Antigravity 官方无关。

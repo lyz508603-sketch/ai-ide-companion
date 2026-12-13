@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: 语法检查（未安装 PyQt6 也能跑）
+        run: |
+          python -m py_compile core/transcript.py engine/config.py engine/pet_menu.py engine/pet_paint.py engine/rig_layout.py engine/hub.py
+          python -m py_compile adapters/antigravity/brain_bridge.py tools/slim_assets.py
+
+      - name: Python 单元测试
+        run: python -m unittest discover -s tests -v
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: JS 单元测试
+        run: node --test tests/js/test_runtime.mjs

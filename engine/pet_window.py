@@ -1,9 +1,8 @@
-"""透明置顶桌宠主窗口：支持插槽皮肤渲染、拖拽、戳一戳、呼吸微动效与右键调试菜单。"""
+﻿"""透明置顶桌宠主窗口：支持插槽皮肤渲染、拖拽、戳一戳、呼吸微动效与右键调试菜单。"""
 
 from __future__ import annotations
 
 import ctypes
-import json
 import math
 import random
 import sys
@@ -13,28 +12,27 @@ from typing import Any, Dict, List, Optional
 
 from PyQt6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
-    QAction,
     QColor,
     QCursor,
     QFont,
-    QLinearGradient,
     QMovie,
     QPainter,
-    QPainterPath,
     QPen,
     QPixmap,
     QRegion,
 )
 from PyQt6.QtOpenGLWidgets import QOpenGLWidget
-from PyQt6.QtWidgets import QMenu
 
 from bubble_widget import BubbleWidget
+from config import load_prefs, save_prefs
 from live2d_canvas import (
     Live2DRenderer,
     MEME_ACTIONS,
     clear_transparent_gl,
     is_live2d_available,
 )
+from pet_menu import build_context_menu
+from pet_paint import draw_sparkle, paint_placeholder_pet, paint_status_footer, paint_status_fx
 from rigged_pet import RiggedPetRenderer
 from slot_loader import PetSkin, SlotLoader, StateVisual
 from window_focus import get_foreground_window_info
@@ -959,30 +957,16 @@ class PetWindow(QOpenGLWidget):
         super().mouseReleaseEvent(event)
 
     def _get_quota_report_interval_min(self) -> int:
-        prefs_path = Path(__file__).resolve().parent / ".companion_prefs.json"
         try:
-            if prefs_path.is_file():
-                data = json.loads(prefs_path.read_text(encoding="utf-8"))
-                val = int(data.get("quota_report_interval_min", 30))
-                if val >= 0:
-                    return val
+            val = int(load_prefs().get("quota_report_interval_min", 30))
+            if val >= 0:
+                return val
         except Exception:
             pass
         return 30
 
     def _set_quota_report_interval_min(self, minutes: int) -> None:
-        prefs_path = Path(__file__).resolve().parent / ".companion_prefs.json"
-        data: Dict[str, Any] = {}
-        try:
-            if prefs_path.is_file():
-                data = json.loads(prefs_path.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-        data["quota_report_interval_min"] = int(minutes)
-        try:
-            prefs_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+        save_prefs(quota_report_interval_min=int(minutes))
         if minutes <= 0:
             msg = "已关闭定时额度播报（但额度告急时我还是会提醒你喵~）"
         else:
@@ -1023,18 +1007,7 @@ class PetWindow(QOpenGLWidget):
         )
 
     def _set_budget_5h(self, tokens: int) -> None:
-        prefs_path = Path(__file__).resolve().parent / ".companion_prefs.json"
-        data: Dict[str, Any] = {}
-        try:
-            if prefs_path.is_file():
-                data = json.loads(prefs_path.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-        data["budget_5h_tokens"] = int(tokens)
-        try:
-            prefs_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+        save_prefs(budget_5h_tokens=int(tokens))
         if self._token_usage is not None:
             self._token_usage["budget_5h_tokens"] = int(tokens)
             used_5h = int(self._token_usage.get("window_5h_tokens", 0))
@@ -1068,217 +1041,7 @@ class PetWindow(QOpenGLWidget):
         self.update()
 
     def contextMenuEvent(self, event) -> None:
-        menu = QMenu(self)
-        menu.setStyleSheet(
-            """
-            QMenu {
-                background-color: #1C2142;
-                color: #F4F6FF;
-                border: 1.5px solid #8EA8FF;
-                border-radius: 10px;
-                padding: 6px 4px;
-                font-family: "Microsoft YaHei UI";
-                font-size: 9pt;
-            }
-            QMenu::item {
-                padding: 6px 20px 6px 14px;
-                border-radius: 6px;
-                margin: 1px 4px;
-            }
-            QMenu::item:selected {
-                background-color: #3B468A;
-                color: #FFE699;
-            }
-            QMenu::item:disabled {
-                color: #9FB2E8;
-                background: transparent;
-            }
-            QMenu::separator {
-                height: 1px;
-                background: rgba(154, 178, 255, 0.25);
-                margin: 5px 10px;
-            }
-            """
-        )
-
-        # 1. 一键切回反重力窗口
-        focus_act = QAction("✦ 立即切回反重力窗口（或点气泡）", menu)
-        focus_act.triggered.connect(self._on_bubble_clicked)
-        menu.addAction(focus_act)
-        tip_act = QAction("💡 快捷：单击=进度 · 双击=额度 · 三连戳=彩蛋", menu)
-        tip_act.setEnabled(False)
-        menu.addAction(tip_act)
-        menu.addSeparator()
-
-        # 2. 实时状态速查（任务进度清单 + 额度/Token）
-        phase_str = self._phase_label or self.skin.get_state(self._status).label
-        status_line = f"📌 当前状态：{phase_str}"
-        if self._task_progress and self._task_progress.get("total"):
-            d = self._task_progress.get("done", 0)
-            t = self._task_progress.get("total", 1)
-            status_line += f" ({d}/{t})"
-        st_act = QAction(status_line, menu)
-        st_act.setEnabled(False)
-        menu.addAction(st_act)
-
-        steps_act = QAction("📋 弹出完整任务步骤清单", menu)
-        steps_act.triggered.connect(self._show_steps_checklist_bubble)
-        menu.addAction(steps_act)
-
-        if self._token_usage:
-            w5 = self._token_usage.get("window_5h_tokens", 0) / 1000.0
-            hit = self._token_usage.get("cache_hit_rate", 0.0)
-            cur_k = self._token_usage.get("total_tokens", 0) / 1000.0
-            td_k = self._token_usage.get("today_tokens", 0) / 1000.0
-            detail_act = QAction(f"📊 5h耗 {w5:.1f}k · 命中 {hit:.1f}% · 今日 {td_k:.1f}k · 本轮 {cur_k:.1f}k", menu)
-            detail_act.setEnabled(False)
-            menu.addAction(detail_act)
-
-        if self._quota_groups:
-            for line in self._format_quota_card_lines():
-                q_act = QAction(line, menu)
-                q_act.setEnabled(False)
-                menu.addAction(q_act)
-        elif self._quota_percent is not None:
-            quota_text = f"⚡ 官方额度剩余：{int(self._quota_percent)}%"
-            if self._quota_reset_in:
-                quota_text += f"（{self._quota_reset_in}后重置）"
-            info_act = QAction(quota_text, menu)
-            info_act.setEnabled(False)
-            menu.addAction(info_act)
-
-        report_menu = menu.addMenu("⏰ 定时播报用量")
-        now_rep_act = QAction("📢 立即播报一次额度", report_menu)
-        now_rep_act.triggered.connect(self._announce_quota_now)
-        report_menu.addAction(now_rep_act)
-        report_menu.addSeparator()
-        cur_interval = self._get_quota_report_interval_min()
-        for r_label, r_val in [
-            ("每 15 分钟播报", 15),
-            ("每 30 分钟播报（默认）", 30),
-            ("每 1 小时播报", 60),
-            ("每 2 小时播报", 120),
-            ("关闭定时播报（仅告急提醒）", 0),
-        ]:
-            r_act = QAction(r_label, report_menu)
-            r_act.setCheckable(True)
-            r_act.setChecked(cur_interval == r_val)
-            r_act.triggered.connect(lambda _c=False, v=r_val: self._set_quota_report_interval_min(v))
-            report_menu.addAction(r_act)
-
-        # 3. 最近消息速查
-        hist_menu = menu.addMenu("💬 最近消息速查（点哪条重看）")
-        if self._recent_messages:
-            for item in self._recent_messages:
-                short = item["message"][:22] + ("…" if len(item["message"]) > 22 else "")
-                h_act = QAction(f"[{item['time']}] {item['title']}：{short}", hist_menu)
-                h_act.triggered.connect(
-                    lambda _c=False, it=item: self.show_bubble(
-                        it["message"],
-                        sticker=self.skin.get_sticker("sparkle"),
-                        urgent=False,
-                        title=f"回看 · {it['title']}",
-                    )
-                )
-                hist_menu.addAction(h_act)
-        else:
-            empty_act = QAction("（暂无历史消息）", hist_menu)
-            empty_act.setEnabled(False)
-            hist_menu.addAction(empty_act)
-
-        menu.addSeparator()
-
-        # 4. 互动与动作表演
-        peek_label = "🫣 从躲猫猫里出来" if self._peek_mode else "🫣 玩躲猫猫（藏到屏幕边缘不挡路）"
-        peek_act = QAction(peek_label, menu)
-        peek_act.triggered.connect(lambda: self._toggle_peekaboo(auto=False))
-        menu.addAction(peek_act)
-
-        meme_menu = menu.addMenu(f"🎭 表情包动作表演（{len(MEME_ACTIONS)}套）")
-        for m_id, m_spec in MEME_ACTIONS.items():
-            m_act = QAction(m_spec["label"], meme_menu)
-            m_act.triggered.connect(lambda _c=False, mid=m_id: self.play_meme_action(mid))
-            meme_menu.addAction(m_act)
-
-        act_menu = menu.addMenu("🐾 互动与动作表演")
-        rnd_stk_act = QAction("🎁 随机发一个动态表情包", act_menu)
-        rnd_stk_act.triggered.connect(self._send_random_sticker_bubble)
-        act_menu.addAction(rnd_stk_act)
-        act_menu.addSeparator()
-        action_items = [
-            ("poke", "戳一戳（害羞捂脸）", False),
-            ("hiss", "逗她炸毛哈气！", True),
-            ("working", "趴键盘疯狂干活", False),
-            ("thinking", "浮空托腮思考", False),
-            ("waiting_confirm", "举牌催看计划", True),
-            ("quota_low", "抱空钱包哭哭（额度告急）", True),
-            ("done", "撒星欢呼起飞（完成）", True),
-            ("error", "蚊香眼瘫倒（报错）", True),
-            ("sleep", "抱尾巴打瞌睡", False),
-            ("idle", "恢复灵动待机", False),
-        ]
-        for st_id, title, is_urgent in action_items:
-            act = QAction(title, act_menu)
-            act.triggered.connect(
-                lambda _checked=False, s=st_id, u=is_urgent: self.apply_state(
-                    status=s,
-                    quota_percent=15 if s == "quota_low" else self._quota_percent,
-                    show_bubble=True,
-                    urgent=u,
-                )
-            )
-            act_menu.addAction(act)
-
-        # 5. 皮肤与插槽管理
-        skin_menu = menu.addMenu("🎨 换皮插槽（slots/pet）")
-        for sid in self.slot_loader.list_skins():
-            s_act = QAction(sid, skin_menu)
-            s_act.setCheckable(True)
-            s_act.setChecked(sid == self.skin.skin_id)
-            s_act.triggered.connect(lambda _checked=False, target=sid: self.set_skin(target))
-            skin_menu.addAction(s_act)
-        skin_menu.addSeparator()
-        open_skin_act = QAction("📂 打开当前皮肤文件夹", skin_menu)
-        open_skin_act.triggered.connect(self._open_skin_folder)
-        skin_menu.addAction(open_skin_act)
-
-        # 6. 桌宠偏好设置
-        pref_menu = menu.addMenu("⚙️ 桌宠设置（大小/行为）")
-        for label, sc in [("小号 (0.75x)", 0.75), ("标准 (1.0x)", 1.0), ("大号 (1.3x)", 1.3), ("超大 (1.6x)", 1.6)]:
-            sz_act = QAction(label, pref_menu)
-            sz_act.triggered.connect(lambda _c=False, v=sc: self._set_scale_preset(v))
-            pref_menu.addAction(sz_act)
-        pref_menu.addSeparator()
-
-        top_act = QAction("窗口始终置顶", pref_menu)
-        top_act.setCheckable(True)
-        top_act.setChecked(self._always_on_top)
-        top_act.triggered.connect(self._toggle_always_on_top)
-        pref_menu.addAction(top_act)
-
-        wander_act = QAction("空闲时偶尔散步", pref_menu)
-        wander_act.setCheckable(True)
-        wander_act.setChecked(self._allow_wander)
-        wander_act.triggered.connect(lambda checked: setattr(self, "_allow_wander", checked))
-        pref_menu.addAction(wander_act)
-
-        page_act = QAction("感知当前桌面页面互动", pref_menu)
-        page_act.setCheckable(True)
-        page_act.setChecked(self._allow_page_interact)
-        page_act.triggered.connect(lambda checked: setattr(self, "_allow_page_interact", checked))
-        pref_menu.addAction(page_act)
-
-        reset_pos_act = QAction("归位到屏幕右下角", pref_menu)
-        reset_pos_act.triggered.connect(self._move_to_bottom_right)
-        pref_menu.addAction(reset_pos_act)
-
-        menu.addSeparator()
-
-        quit_act = QAction("👋 退出桌宠", menu)
-        quit_act.triggered.connect(self.quit_requested.emit)
-        menu.addAction(quit_act)
-
-        menu.exec(event.globalPos())
+        build_context_menu(self).exec(event.globalPos())
 
     def _toggle_always_on_top(self, checked: bool) -> None:
         self._always_on_top = checked
@@ -1287,27 +1050,8 @@ class PetWindow(QOpenGLWidget):
         self.move(pos)
         self.show()
 
-    @staticmethod
-    def _draw_sparkle(painter: QPainter, x: float, y: float, r: float, color: QColor) -> None:
-        ir = r * 0.34
-        path = QPainterPath()
-        pts = [
-            QPointF(x, y - r),
-            QPointF(x + ir, y - ir),
-            QPointF(x + r, y),
-            QPointF(x + ir, y + ir),
-            QPointF(x, y + r),
-            QPointF(x - ir, y + ir),
-            QPointF(x - r, y),
-            QPointF(x - ir, y - ir),
-        ]
-        path.moveTo(pts[0])
-        for pt in pts[1:]:
-            path.lineTo(pt)
-        path.closeSubpath()
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
-        painter.drawPath(path)
+    # 四芒星绘制在 pet_paint 里，这里保留同名入口，paintGL 与状态特效共用
+    _draw_sparkle = staticmethod(draw_sparkle)
 
     def paintGL(self) -> None:
         use_live2d = self.skin.is_live2d and self._live2d.is_loaded
@@ -1386,7 +1130,7 @@ class PetWindow(QOpenGLWidget):
             )
         )
         if use_live2d:
-            self._paint_live2d_status_fx(painter, self._live2d.active_fx)
+            paint_status_fx(painter, self._live2d.active_fx, self._anim_time, self.width(), self._canvas_pad)
         elif use_idle_sticker and self._idle_sticker_movie is not None:
             spix = self._idle_sticker_movie.currentPixmap()
             if not spix.isNull():
@@ -1416,7 +1160,7 @@ class PetWindow(QOpenGLWidget):
                 extra_sy=self._hover_scale * (1.0 + self._squash),
                 facing_left=self._facing_left,
             )
-            self._paint_live2d_status_fx(painter, self._rigged.active_fx)
+            paint_status_fx(painter, self._rigged.active_fx, self._anim_time, self.width(), self._canvas_pad)
         else:
             # 若皮肤包有真实图片或动图，以脚底为支点施加灵动变换绘制
             frame_pix: Optional[QPixmap] = None
@@ -1446,7 +1190,7 @@ class PetWindow(QOpenGLWidget):
                 painter.drawPixmap(QPointF(px, py), frame_pix)
             else:
                 painter.translate(-pivot_x, -pivot_y)
-                self._paint_placeholder_pet(painter, st_visual, offset_y)
+                paint_placeholder_pet(painter, self.width(), self.skin.height, st_visual, offset_y)
 
             painter.restore()
 
@@ -1467,215 +1211,17 @@ class PetWindow(QOpenGLWidget):
             painter.drawText(QPointF(z["x"], z["y"]), "Zzz")
 
         # 3. 底部迷你状态标签 & 进度条
-        self._paint_status_footer(painter, st_visual)
+        paint_status_footer(
+            painter,
+            width=self.width(),
+            height=self.height(),
+            status=self._status,
+            phase_label=self._phase_label,
+            task_progress=self._task_progress,
+            token_usage=self._token_usage,
+            anim_time=self._anim_time,
+            st_visual=st_visual,
+        )
         painter.end()
 
-    def _paint_live2d_status_fx(self, painter: QPainter, fx_id: Optional[str]) -> None:
-        """在 Live2D 桌宠头顶/身侧绘制轻量漫画小特效，让用户扫一眼就知道 AI 在干啥。"""
-        if not fx_id:
-            return
-        t = self._anim_time
-        cx = self.width() * 0.74
-        cy = self._canvas_pad + 26.0 + math.sin(t * 3.5) * 3.5
 
-        painter.save()
-        if fx_id == "thinking_ring":
-            pen = QPen(QColor(196, 178, 255, 235), 2.2)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            start_deg = int((-t * 280.0) % 360) * 16
-            painter.drawArc(QRectF(cx - 12, cy - 12, 24, 24), start_deg, 240 * 16)
-            painter.setPen(QColor(235, 226, 255, 245))
-            painter.setFont(QFont("Microsoft YaHei UI", 10, QFont.Weight.Bold))
-            painter.drawText(QRectF(cx - 12, cy - 12, 24, 24), Qt.AlignmentFlag.AlignCenter, "?")
-        elif fx_id == "coding_sparks":
-            painter.setPen(QColor(138, 214, 255, 240))
-            painter.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
-            painter.drawText(QPointF(cx - 14, cy + 4), "</>")
-            self._draw_sparkle(painter, cx + 14, cy - 6, 4.5 + math.sin(t * 7.0) * 1.2, QColor(255, 224, 130, 230))
-        elif fx_id == "bell":
-            painter.setPen(QColor(255, 214, 102, 250))
-            painter.setFont(QFont("Microsoft YaHei UI", 14, QFont.Weight.Bold))
-            painter.drawText(QPointF(cx - 8, cy + 6), "!")
-            self._draw_sparkle(painter, cx + 10, cy - 8, 5.2, QColor(255, 232, 148, 240))
-        elif fx_id == "anger":
-            # 漫画红色怒筋
-            pen = QPen(QColor(255, 86, 108, 245), 2.6)
-            painter.setPen(pen)
-            s = 6.5 + math.sin(t * 14.0) * 1.2
-            painter.drawArc(QRectF(cx - s * 2, cy - s * 2, s * 1.6, s * 1.6), -90 * 16, 90 * 16)
-            painter.drawArc(QRectF(cx + s * 0.4, cy - s * 2, s * 1.6, s * 1.6), 180 * 16, 90 * 16)
-            painter.drawArc(QRectF(cx - s * 2, cy + s * 0.4, s * 1.6, s * 1.6), 0 * 16, 90 * 16)
-            painter.drawArc(QRectF(cx + s * 0.4, cy + s * 0.4, s * 1.6, s * 1.6), 90 * 16, 90 * 16)
-        elif fx_id == "sweat_lines":
-            # 漫画额头三条无语黑线 |||
-            pen = QPen(QColor(156, 178, 235, 235), 2.2)
-            painter.setPen(pen)
-            for idx, dx in enumerate((-6, 0, 6)):
-                h = 14 + (idx % 2) * 5
-                painter.drawLine(QPointF(cx + dx, cy - 8), QPointF(cx + dx, cy - 8 + h))
-        elif fx_id == "sweat_drop":
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(120, 200, 255, 235))
-            drop = QPainterPath()
-            drop.moveTo(cx, cy - 10)
-            drop.cubicTo(cx + 8, cy, cx + 7, cy + 10, cx, cy + 10)
-            drop.cubicTo(cx - 7, cy + 10, cx - 8, cy, cx, cy - 10)
-            painter.drawPath(drop)
-        elif fx_id == "hearts":
-            painter.setPen(QColor(255, 130, 185, 245))
-            painter.setFont(QFont("Microsoft YaHei UI", 13, QFont.Weight.Bold))
-            painter.drawText(QPointF(cx - 8, cy + 4), "♥")
-            painter.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
-            painter.drawText(QPointF(cx + 8, cy - 8), "♥")
-        elif fx_id == "question":
-            painter.setPen(QColor(200, 186, 255, 245))
-            painter.setFont(QFont("Microsoft YaHei UI", 15, QFont.Weight.Bold))
-            painter.drawText(QPointF(cx - 6, cy + 6), "?")
-        elif fx_id == "storm":
-            painter.setPen(QColor(255, 198, 92, 245))
-            painter.setFont(QFont("Microsoft YaHei UI", 14, QFont.Weight.Bold))
-            painter.drawText(QPointF(cx - 8, cy + 6), "⚡")
-        elif fx_id == "sparkles":
-            self._draw_sparkle(painter, cx, cy - 4, 6.0, QColor(255, 230, 136, 245))
-            self._draw_sparkle(painter, cx - 12, cy + 6, 4.2, QColor(186, 220, 255, 235))
-        elif fx_id == "zzz":
-            painter.setPen(QColor(186, 212, 255, 230))
-            painter.setFont(QFont("Microsoft YaHei UI", 11, QFont.Weight.Bold))
-            painter.drawText(QPointF(cx - 6, cy + 4), "Zzz")
-        painter.restore()
-
-    def _paint_placeholder_pet(
-        self,
-        painter: QPainter,
-        st_visual: StateVisual,
-        float_y: float,
-    ) -> None:
-        cx = self.width() / 2.0
-        cy = self.skin.height / 2.0 + float_y
-        radius = min(self.skin.width, self.skin.height) * 0.36
-
-        base_color = QColor(st_visual.color)
-        accent_color = QColor(st_visual.accent)
-
-        # 柔和外圈光环
-        glow = QColor(base_color)
-        glow.setAlpha(60)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(glow)
-        painter.drawEllipse(QRectF(cx - radius - 7, cy - radius - 7, (radius + 7) * 2, (radius + 7) * 2))
-
-        # 渐变圆润主体
-        grad = QLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius)
-        grad.setColorAt(0.0, accent_color)
-        grad.setColorAt(1.0, base_color)
-        painter.setBrush(grad)
-        painter.setPen(QPen(QColor(255, 255, 255, 220), 2.5))
-        painter.drawEllipse(QRectF(cx - radius, cy - radius, radius * 2, radius * 2))
-
-        # 左上高光气泡点
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(255, 255, 255, 110))
-        painter.drawEllipse(QRectF(cx - radius * 0.52, cy - radius * 0.58, radius * 0.34, radius * 0.2))
-
-        # 颜文字表情
-        painter.setPen(QColor("#FFFFFF"))
-        painter.setFont(QFont("Microsoft YaHei UI", 11, QFont.Weight.Bold))
-        painter.drawText(
-            QRectF(cx - radius, cy - 14, radius * 2, 28),
-            Qt.AlignmentFlag.AlignCenter,
-            st_visual.kaomoji,
-        )
-
-    def _paint_status_footer(self, painter: QPainter, st_visual: StateVisual) -> None:
-        pill_w = self.width() - 24
-        pill_h = 20
-        pill_x = 12
-        pill_y = self.height() - pill_h - 2
-
-        # 底部状态徽章：按状态强区分视觉色（思考=星紫 / 执行=科技蓝 / 响应=翡翠绿 / 等确认=暖金 / 告急报错=警示红）
-        status_palette = {
-            "thinking": ("思考中", QColor("#A87BFF")),
-            "working": ("执行中", QColor("#2EC5FF")),
-            "done": ("已响应", QColor("#34D399")),
-            "waiting_confirm": ("等确认", QColor("#FFB84D")),
-            "quota_low": ("告急", QColor("#FF5E6C")),
-            "error": ("报错", QColor("#FF5E6C")),
-            "sleep": ("打盹", QColor("#7E8BC9")),
-            "idle": ("待机", QColor("#6E7BFF")),
-        }
-        default_lbl, theme_col = status_palette.get(self._status, (st_visual.label, QColor(st_visual.color)))
-
-        # 药丸背景叠加对应状态的淡主题色底晕 + 清晰高亮边框，扫一眼颜色就知道处于哪个阶段
-        bg_col = QColor(20, 24, 38, 222)
-        border_col = QColor(theme_col)
-        border_col.setAlpha(215 if self._status in ("thinking", "working", "done", "waiting_confirm", "quota_low", "error") else 110)
-        painter.setPen(QPen(border_col, 1.35))
-        painter.setBrush(bg_col)
-        painter.drawRoundedRect(QRectF(pill_x, pill_y, pill_w, pill_h), 10, 10)
-
-        tint = QColor(theme_col)
-        tint.setAlpha(52 if self._status in ("thinking", "working", "done", "waiting_confirm") else 24)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(tint)
-        painter.drawRoundedRect(QRectF(pill_x + 1, pill_y + 1, pill_w - 2, pill_h - 2), 9, 9)
-
-        base_label = self._phase_label or default_lbl
-        if base_label in ("待机中",):
-            base_label = "待机"
-        if len(base_label) > 5:
-            base_label = base_label[:5]
-        suffix_parts: List[str] = []
-
-        if self._task_progress and self._task_progress.get("total"):
-            done = int(self._task_progress.get("done", 0))
-            total = max(1, int(self._task_progress.get("total", 1)))
-            ratio = max(0.0, min(1.0, done / total))
-            bar_color = QColor(theme_col)
-            bar_color.setAlpha(110)
-            painter.setBrush(bar_color)
-            painter.drawRoundedRect(QRectF(pill_x + 2, pill_y + 2, (pill_w - 4) * ratio, pill_h - 4), 8, 8)
-
-        if self._token_usage:
-            cur_k = self._token_usage.get("total_tokens", 0) / 1000.0
-            c_hit = self._token_usage.get("conv_hit_rate", self._token_usage.get("cache_hit_rate", 0.0))
-            if cur_k > 0:
-                suffix_parts.append(f"{cur_k:.1f}k" if cur_k < 100 else f"{cur_k:.0f}k")
-            if c_hit > 0:
-                suffix_parts.append(f"命{int(round(c_hit))}%")
-
-        label_text = f"{base_label} · {' · '.join(suffix_parts)}" if suffix_parts else base_label
-
-        # 左侧强视觉标识：思考=紫星轨旋转、执行=蓝星轨旋转、响应=亮绿实心灯、其他=状态色小圆点
-        text_left = pill_x + 16
-        ind_cx = pill_x + 11.0
-        ind_cy = pill_y + pill_h / 2.0
-        if self._status in ("working", "thinking"):
-            spin_r = 4.8
-            pen = QPen(theme_col, 2.0)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            speed = 380.0 if self._status == "working" else 210.0
-            start_deg = int((-self._anim_time * speed) % 360) * 16
-            painter.drawArc(
-                QRectF(ind_cx - spin_r, ind_cy - spin_r, spin_r * 2, spin_r * 2),
-                start_deg,
-                220 * 16,
-            )
-        else:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(theme_col)
-            painter.drawEllipse(QPointF(ind_cx, ind_cy), 3.6, 3.6)
-
-        painter.setPen(QColor("#F8FAFF"))
-        font = QFont("Microsoft YaHei UI")
-        font.setPointSizeF(7.5)
-        font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(font)
-        painter.drawText(
-            QRectF(text_left, pill_y, pill_x + pill_w - text_left, pill_h),
-            Qt.AlignmentFlag.AlignCenter,
-            label_text,
-        )

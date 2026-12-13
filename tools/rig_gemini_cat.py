@@ -1,6 +1,6 @@
 """Gemini 猫娘（猫猫基准图.png）像素级无痕分层拆解工具
 
-从 d:\antigravity\ai-ide-companion\猫猫基准图.png 生成：
+从仓库根目录的 猫猫基准图.png 生成：
   slots/pet/zipzippipe-gemini/rig/
     - body_base.png   （主体：已无痕分离背后尾巴与头顶呆毛）
     - tail.png        （背后独立猫尾巴，挂在主体后层做弹性摇摆，零白缝）

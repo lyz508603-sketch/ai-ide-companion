@@ -14,6 +14,8 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtGui import QSurfaceFormat
 from PyQt6.QtWidgets import QApplication
 
+import config as companion_config
+
 from hub_server import HubServer
 from pet_window import PetWindow
 from slot_loader import SlotLoader
@@ -29,9 +31,10 @@ class _SignalBridge(QObject):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="AI IDE Companion 桌宠引擎")
-    parser.add_argument("--host", default="127.0.0.1", help="Hub 监听地址")
-    parser.add_argument("--port", type=int, default=18765, help="Hub 监听端口")
-    parser.add_argument("--skin", default="default", help="初始皮肤包 ID（位于 slots/pet/）")
+    cfg = companion_config.load_config()
+    parser.add_argument("--host", default=cfg["host"], help="Hub 监听地址")
+    parser.add_argument("--port", type=int, default=int(cfg["port"]), help="Hub 监听端口")
+    parser.add_argument("--skin", default=str(cfg["skin"]), help="初始皮肤包 ID（位于 slots/pet/）")
     parser.add_argument(
         "--standalone",
         action="store_true",
@@ -76,8 +79,7 @@ def main() -> int:
     if mutex_handle is None:
         return 0
 
-    project_root = Path(__file__).resolve().parent.parent
-    slots_root = project_root / "slots" / "pet"
+    slots_root = companion_config.skins_dir()
 
     fmt = QSurfaceFormat()
     fmt.setAlphaBufferSize(8)

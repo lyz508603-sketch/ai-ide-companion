@@ -32,20 +32,21 @@ if str(_REPO_ROOT) not in sys.path:
 # 解析层只有一份，住在 core/transcript.py；本文件只负责把语义事件翻译成 Hub 协议。
 from core import transcript as tx  # noqa: E402
 
-PREFS_FILE = Path(__file__).resolve().parent.parent.parent / "engine" / ".companion_prefs.json"
+_ENGINE_DIR = _REPO_ROOT / "engine"
+if str(_ENGINE_DIR) not in sys.path:
+    sys.path.insert(0, str(_ENGINE_DIR))
+
+import config as companion_config  # noqa: E402
+
+PREFS_FILE = companion_config.prefs_file()
 DEFAULT_BUDGET_5H = 1_500_000  # 贴合 Antigravity 5h 实际容量的估算基准（有官方快照时自动以官方为准）
 DEFAULT_QUOTA_REPORT_MIN = 30  # 默认每 30 分钟定时播报一次额度（0 表示关闭）
 
 
 def load_prefs() -> Dict[str, Any]:
-    try:
-        if PREFS_FILE.is_file():
-            data = json.loads(PREFS_FILE.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-    except Exception:
-        pass
-    return {}
+    """偏好统一由 engine/config.py 管理（含从仓库旧路径的一次性迁移）。"""
+    data = companion_config.load_prefs()
+    return data if isinstance(data, dict) else {}
 
 
 def load_budget_5h() -> int:
@@ -96,6 +97,7 @@ def format_countdown(seconds: float) -> str:
 def read_powertools_quota_snapshot() -> Optional[Dict[str, Any]]:
     """只读读取本机 agy-powertools 生成的 quota-snapshots.json（不修改原插件任何文件）。"""
     candidates = [
+        companion_config.quota_snapshot_file(),
         Path.home() / ".gemini" / "antigravity" / "plugin_data" / "agy-powertools" / "quota-snapshots.json",
         Path.home()
         / ".gemini"
@@ -232,9 +234,9 @@ def find_latest_transcript(brain_dir: Path) -> Optional[Tuple[Path, Path]]:
 
 
 class BrainLiveBridge:
-    def __init__(self, port: int = 18765, brain_dir: Optional[Path] = None):
+    def __init__(self, port: int = int(companion_config.DEFAULTS["port"]), brain_dir: Optional[Path] = None):
         self.port = port
-        self.brain_dir = brain_dir or (Path.home() / ".gemini" / "antigravity" / "brain")
+        self.brain_dir = brain_dir or companion_config.brain_dir()
         self._active_conv: Optional[Path] = None
         self._last_step_index: int = -1
         self._last_plan_mtime: float = 0.0
@@ -867,8 +869,8 @@ def _acquire_bridge_mutex(port: int) -> Optional[int]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="反重力大脑实时桥接器（把任务进度与 AI 消息交给桌宠播报）")
-    parser.add_argument("--port", type=int, default=18765)
-    parser.add_argument("--skin", default="zipzippipe-gemini")
+    parser.add_argument("--port", type=int, default=int(companion_config.DEFAULTS["port"]))
+    parser.add_argument("--skin", default=str(companion_config.load_config().get("skin") or "default"))
     parser.add_argument("--interval", type=float, default=0.8, help="监听轮询秒数")
     args = parser.parse_args()
 

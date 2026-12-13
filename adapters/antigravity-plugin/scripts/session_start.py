@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -38,6 +39,7 @@ def find_repo_root() -> Path | None:
 
 
 def find_pythonw() -> str:
+    """按「安装记录 → 环境变量 → 仓库自带 → PATH → 常见位置 → 当前解释器」找 Python。"""
     cfg_file = Path(__file__).resolve().parent.parent / "companion_paths.json"
     if cfg_file.is_file():
         try:
@@ -47,11 +49,29 @@ def find_pythonw() -> str:
                 return py
         except Exception:
             pass
-    for c in (
-        r"C:\ProgramData\Miniconda3\pythonw.exe",
-        r"C:\ProgramData\Miniconda3\python.exe",
-    ):
-        if Path(c).is_file():
+    env_py = os.environ.get("AI_IDE_COMPANION_PYTHON", "")
+    if env_py and Path(env_py).is_file():
+        return env_py
+    repo = find_repo_root()
+    candidates: list[str] = []
+    if repo is not None:
+        candidates.append(str(repo / "runtime" / "python" / "pythonw.exe"))
+        candidates.append(str(repo / "runtime" / "python" / "python.exe"))
+    for name in ("pythonw", "python"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(found)
+    candidates.extend(
+        [
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Python\Python313\pythonw.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Python\Python312\pythonw.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Python\Python311\pythonw.exe"),
+            r"C:\ProgramData\Miniconda3\pythonw.exe",
+            r"C:\ProgramData\Anaconda3\pythonw.exe",
+        ]
+    )
+    for c in candidates:
+        if c and Path(c).is_file():
             return c
     return sys.executable
 

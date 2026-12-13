@@ -1,0 +1,24 @@
+[project]
+name = "ai-ide-companion"
+version = "0.2.0"
+description = "把 Antigravity 等 AI IDE 的工作状态翻译成一只会动的桌面猫，并曝光配额/子任务健康度"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["PyQt6>=6.6.0"]
+
+[project.optional-dependencies]
+live2d = ["live2d-py>=0.7.0", "PyOpenGL>=3.1.7"]
+assets = ["Pillow>=10.0.0"]
+dev = ["ruff>=0.6", "pytest>=8"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
