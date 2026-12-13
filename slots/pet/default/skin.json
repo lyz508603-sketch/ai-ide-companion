@@ -1,0 +1,78 @@
+{
+  "id": "default",
+  "name": "极简占位小精灵 (Default Placeholder)",
+  "version": "0.1.0",
+  "author": "AI IDE Companion",
+  "license": "MIT",
+  "size": {
+    "width": 148,
+    "height": 148
+  },
+  "states": {
+    "idle": {
+      "asset": "",
+      "label": "待机中",
+      "color": "#5B8CFF",
+      "accent": "#A7C4FF",
+      "kaomoji": "(・ω・)",
+      "default_bubble": "我在桌面上陪你写代码呢~"
+    },
+    "working": {
+      "asset": "",
+      "label": "干活中",
+      "color": "#38C985",
+      "accent": "#9BF0C7",
+      "kaomoji": "(ง •̀_•́)ง",
+      "default_bubble": "反重力正在努力干活中..."
+    },
+    "quota_low": {
+      "asset": "",
+      "label": "额度告急",
+      "color": "#FF5E6C",
+      "accent": "#FFB3BA",
+      "kaomoji": "(;´Д｀)",
+      "default_bubble": "额度告急啦，注意控制消耗！"
+    },
+    "waiting_confirm": {
+      "asset": "",
+      "label": "等你确认",
+      "color": "#FFB020",
+      "accent": "#FFE099",
+      "kaomoji": "(｡•̀ᴗ-)✧",
+      "default_bubble": "计划写好啦，点我回反重力确认吧！"
+    },
+    "poke": {
+      "asset": "",
+      "label": "戳一戳",
+      "color": "#B36BFF",
+      "accent": "#DFC2FF",
+      "kaomoji": "(⁄ ⁄•⁄ω⁄•⁄ ⁄)",
+      "default_bubble": "诶嘿，别老戳我啦~"
+    },
+    "done": {
+      "asset": "",
+      "label": "任务完成",
+      "color": "#2EC4B6",
+      "accent": "#9BF6EE",
+      "kaomoji": "ヽ(✿ﾟ▽ﾟ)ノ",
+      "default_bubble": "任务完成啦，快回来看看成果！"
+    },
+    "error": {
+      "asset": "",
+      "label": "报错啦",
+      "color": "#E63946",
+      "accent": "#FFADAD",
+      "kaomoji": "(×_×;)",
+      "default_bubble": "反重力遇到报错，点我回去看看~"
+    }
+  },
+  "stickers": {
+    "sparkle": { "asset": "", "fallback_emoji": "✨" },
+    "working": { "asset": "", "fallback_emoji": "⚡" },
+    "panic": { "asset": "", "fallback_emoji": "💦" },
+    "plan": { "asset": "", "fallback_emoji": "📋" },
+    "poke": { "asset": "", "fallback_emoji": "💢" },
+    "done": { "asset": "", "fallback_emoji": "🎉" },
+    "error": { "asset": "", "fallback_emoji": "🚨" }
+  }
+}

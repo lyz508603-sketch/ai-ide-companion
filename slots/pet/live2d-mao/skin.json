@@ -1,0 +1,19 @@
+{
+  "name": "魔法少女 Mao (Live2D 骨骼)",
+  "renderer": "live2d",
+  "size": {
+    "width": 240,
+    "height": 275
+  },
+  "live2d": {
+    "model": "Mao.model3.json",
+    "scale": 1.0,
+    "offset_x": 0.0,
+    "offset_y": 0.0,
+    "motions": {
+      "idle": "Idle",
+      "waiting_confirm": "Tap",
+      "done": "Tap"
+    }
+  }
+}

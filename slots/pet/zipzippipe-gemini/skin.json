@@ -1,0 +1,115 @@
+{
+  "id": "zipzippipe-gemini",
+  "name": "ZipZipPipe Q版 Gemini 猫娘 (2.5D骨骼+全套动图)",
+  "version": "1.0.0",
+  "author": "ZipZipPipe (CC-BY-NC-SA-4.0) / Chibi Adaptation",
+  "license": "CC-BY-NC-SA-4.0",
+  "size": {
+    "width": 156,
+    "height": 192
+  },
+  "states": {
+    "idle": {
+      "asset": "idle.gif",
+      "label": "待机中",
+      "color": "#6E7BFF",
+      "accent": "#C3CBFF",
+      "kaomoji": "(・ω・)",
+      "default_bubble": "Gemini 娘在桌面上陪你写代码呢~"
+    },
+    "working": {
+      "asset": "working.gif",
+      "label": "疯狂干活",
+      "color": "#5B8CFF",
+      "accent": "#A7C4FF",
+      "kaomoji": "(ง •̀_•́)ง",
+      "default_bubble": "反重力正在疯狂敲代码中..."
+    },
+    "thinking": {
+      "asset": "thinking.gif",
+      "label": "思考中",
+      "color": "#8E7BFF",
+      "accent": "#D4CCFF",
+      "kaomoji": "(・_・?)",
+      "default_bubble": "唔…反重力正在认真思考方案呢~"
+    },
+    "waiting_confirm": {
+      "asset": "waiting_confirm.gif",
+      "label": "等你确认",
+      "color": "#FFB020",
+      "accent": "#FFE099",
+      "kaomoji": "(｡•̀ᴗ-)✧",
+      "default_bubble": "计划写好啦，点我回反重力确认吧！"
+    },
+    "quota_low": {
+      "asset": "quota_low.gif",
+      "label": "额度告急",
+      "color": "#FF5E6C",
+      "accent": "#FFB3BA",
+      "kaomoji": "(;´Д｀)",
+      "default_bubble": "额度告急啦，省着点用嘛~"
+    },
+    "poke": {
+      "asset": "poke.gif",
+      "label": "害羞",
+      "color": "#B36BFF",
+      "accent": "#DFC2FF",
+      "kaomoji": "(⁄ ⁄•⁄ω⁄•⁄ ⁄)",
+      "default_bubble": "喵？！别老戳我啦~"
+    },
+    "hiss": {
+      "asset": "hiss.gif",
+      "label": "哈气!",
+      "color": "#FF4D8D",
+      "accent": "#FFB8D2",
+      "kaomoji": "(=`Д´=)",
+      "default_bubble": "哈——！不许再欺负本喵啦！"
+    },
+    "done": {
+      "asset": "done.gif",
+      "label": "任务完成",
+      "color": "#2EC4B6",
+      "accent": "#9BF6EE",
+      "kaomoji": "ヽ(✿ﾟ▽ﾟ)ノ",
+      "default_bubble": "大功告成啦，快回来看看成果！"
+    },
+    "error": {
+      "asset": "error.gif",
+      "label": "报错啦",
+      "color": "#E63946",
+      "accent": "#FFADAD",
+      "kaomoji": "(×_×;)",
+      "default_bubble": "呜哇报错了，点我回去救场~"
+    },
+    "sleep": {
+      "asset": "sleep.gif",
+      "label": "打瞌睡",
+      "color": "#5C6BC0",
+      "accent": "#B3BCEB",
+      "kaomoji": "(－ω－)zzZ",
+      "default_bubble": "呼呼…本喵先眯一会儿…"
+    }
+  },
+  "stickers": {
+    "sparkle": { "asset": "stickers/sparkle.gif", "fallback_emoji": "✨" },
+    "working": { "asset": "stickers/working.gif", "fallback_emoji": "⚡" },
+    "plan": { "asset": "stickers/plan.gif", "fallback_emoji": "📋" },
+    "error": { "asset": "stickers/error.gif", "fallback_emoji": "🚨" },
+    "panic": { "asset": "stickers/panic.gif", "fallback_emoji": "💦" },
+    "stare": { "asset": "stickers/stare.gif", "fallback_emoji": "👀" },
+    "poke": { "asset": "stickers/poke.gif", "fallback_emoji": "💢" },
+    "slacking": { "asset": "stickers/slacking.gif", "fallback_emoji": "🐟" },
+    "sleepy": { "asset": "stickers/sleepy.gif", "fallback_emoji": "💤" },
+    "hiss": { "asset": "stickers/hiss.gif", "fallback_emoji": "😾" },
+    "thinking": { "asset": "stickers/thinking.gif", "fallback_emoji": "🤔" },
+    "cuddle": { "asset": "stickers/cuddle.gif", "fallback_emoji": "💕" },
+    "heart": { "asset": "stickers/heart.gif", "fallback_emoji": "❤️" },
+    "like": { "asset": "stickers/like.gif", "fallback_emoji": "👍" },
+    "crash": { "asset": "stickers/crash.gif", "fallback_emoji": "💫" },
+    "milktea": { "asset": "stickers/milktea.gif", "fallback_emoji": "🧋" },
+    "charge": { "asset": "stickers/charge.gif", "fallback_emoji": "🚀" },
+    "blep": { "asset": "stickers/blep.gif", "fallback_emoji": "😜" },
+    "done": { "asset": "stickers/done.gif", "fallback_emoji": "🎉" },
+    "goodnight": { "asset": "stickers/goodnight.gif", "fallback_emoji": "🌙" }
+  }
+}

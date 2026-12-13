@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-ide-companion.local/protocol/schema.json",
+  "title": "AI IDE Companion Bus Message",
+  "description": "统一本地 JSON 总线协议，支持多适配器与多宠同屏（如双子星双宠互哈）",
+  "type": "object",
+  "required": ["type", "source", "pet_id"],
+  "properties": {
+    "type": {
+      "type": "string",
+      "enum": [
+        "register",
+        "heartbeat",
+        "pet_state",
+        "bubble",
+        "focus_window",
+        "unregister",
+        "ack"
+      ]
+    },
+    "source": {
+      "type": "string",
+      "description": "适配器来源标识，如 antigravity / cursor / gemini-cli / simulator"
+    },
+    "pet_id": {
+      "type": "string",
+      "description": "宠物实例 ID，用于区分同屏多只宠物（如 antigravity_main / gemini_twin_b）"
+    },
+    "pos": {
+      "type": "object",
+      "description": "可选：宠物屏幕坐标（由引擎回传或外部协同指定）",
+      "properties": {
+        "x": { "type": "integer" },
+        "y": { "type": "integer" }
+      },
+      "required": ["x", "y"]
+    },
+    "quota_percent": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 100,
+      "description": "可选：剩余额度百分比（0-100），无法获取时为 null"
+    },
+    "quota_reset_in": {
+      "type": ["string", "null"],
+      "description": "可选：额度刷新倒计时文本，如 01:24:00"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["idle", "working", "quota_low", "waiting_confirm", "poke", "error", "done"],
+      "description": "宠物当前标准状态"
+    },
+    "message": {
+      "type": "string",
+      "description": "头顶气泡展示文案"
+    },
+    "sticker": {
+      "type": ["string", "null"],
+      "description": "可选：气泡内展示的表情包 ID（对应 slots/pet/<skin>/stickers/<id>.png|gif|webp）"
+    },
+    "notify": {
+      "type": "boolean",
+      "default": false,
+      "description": "是否触发强提醒气泡（结合智能防打扰策略）"
+    },
+    "window_hint": {
+      "type": "object",
+      "description": "可选：目标 IDE 窗口信息，用于点击气泡唤回前台",
+      "properties": {
+        "pid": { "type": ["integer", "null"] },
+        "title_keywords": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "timestamp": {
+      "type": "number",
+      "description": "Unix 秒级时间戳"
+    }
+  }
+}

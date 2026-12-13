@@ -1,0 +1,54 @@
+{
+  "name": "antigravity-adapter",
+  "displayName": "AI IDE Companion (Antigravity Pet Adapter)",
+  "description": "AI IDE Companion 反重力适配器：拉起桌宠与 brain_bridge（解析与额度都在 Python 侧），维持心跳，反重力关闭后桌宠自动退出。",
+  "version": "0.2.0",
+  "publisher": "ai-ide-companion",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "*"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "aiIdeCompanion.restartPet",
+        "title": "AI Companion: 重启反重力桌宠"
+      },
+      {
+        "command": "aiIdeCompanion.testBubble",
+        "title": "AI Companion: 发送测试气泡"
+      }
+    ],
+    "configuration": {
+      "title": "AI IDE Companion",
+      "properties": {
+        "aiIdeCompanion.hubPort": {
+          "type": "number",
+          "default": 18765,
+          "description": "桌宠 Hub 本地监听端口"
+        },
+        "aiIdeCompanion.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Python 可执行文件路径（留空则自动探测；顺序为配置 > 环境变量 > 仓库自带 runtime/python > PATH > 常见安装位置）"
+        },
+        "aiIdeCompanion.engineScript": {
+          "type": "string",
+          "default": "",
+          "description": "engine/main.py 路径（留空则自动相对路径探测）"
+        },
+        "aiIdeCompanion.skin": {
+          "type": "string",
+          "default": "zipzippipe-gemini",
+          "description": "默认桌宠皮肤 ID（slots/pet/<skin>）"
+        }
+      }
+    }
+  }
+}

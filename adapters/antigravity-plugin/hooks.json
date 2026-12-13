@@ -1,0 +1,11 @@
+{
+  "ai-ide-companion-autostart": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python \"C:\\Users\\lyz60\\.gemini\\config\\plugins\\ai-ide-companion\\scripts\\session_start.py\"",
+        "timeout": 5
+      }
+    ]
+  }
+}
