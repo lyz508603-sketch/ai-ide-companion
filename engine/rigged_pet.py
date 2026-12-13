@@ -189,7 +189,12 @@ class RiggedPetRenderer:
         if not self._loaded or not self._body or self._body.isNull():
             return
 
-        cw, ch = self._body.width(), self._body.height()
+        # 画布尺寸以 rig.json 为准：部件被裁剪后，单张图的像素尺寸不再等于画布
+        canvas_meta = self._meta.get("canvas_size") or []
+        if len(canvas_meta) == 2 and canvas_meta[0] and canvas_meta[1]:
+            cw, ch = float(canvas_meta[0]), float(canvas_meta[1])
+        else:
+            cw, ch = float(self._body.width()), float(self._body.height())
         aspect = cw / max(1.0, float(ch))
         draw_h = target_h
         draw_w = draw_h * aspect
@@ -237,6 +242,17 @@ class RiggedPetRenderer:
 
         dest_rect = QRectF(-draw_w / 2.0, -draw_h, draw_w, draw_h)
 
+        canvas = self._meta.get("canvas_size") or [draw_w, draw_h]
+        part_boxes = self._meta.get("parts") or {}
+
+        def draw_part(name: str, pix: Optional[QPixmap]) -> None:
+            """部件可能是整张画布，也可能只裁剩一块（parts.<name>.box），都要画回原位。"""
+            if not pix or pix.isNull():
+                return
+            box = (part_boxes.get(name) or {}).get("box")
+            x, y, w, h = part_rect(dest_rect.x(), dest_rect.y(), draw_w, draw_h, canvas, box)
+            painter.drawPixmap(QRectF(x, y, w, h), pix, QRectF(pix.rect()))
+
         painter.save()
         painter.translate(pivot_x, pivot_y + bob_y)
 
@@ -260,11 +276,11 @@ class RiggedPetRenderer:
             painter.translate(tail_anchor)
             painter.rotate(tail_angle)
             painter.translate(-tail_anchor)
-            painter.drawPixmap(dest_rect, self._tail, QRectF(self._tail.rect()))
+            draw_part("tail", self._tail)
             painter.restore()
 
         # 3. 高清主体（已无痕分离尾巴、呆毛与双耳尖）
-        painter.drawPixmap(dest_rect, self._body, QRectF(self._body.rect()))
+        draw_part("body_base", self._body)
 
         # 4. 左右独立猫耳（偶发单耳抖动 + 开心软耳 + 哈气飞机耳）
         ear_mood_l = 0.0
@@ -285,7 +301,7 @@ class RiggedPetRenderer:
             painter.translate(el_anchor)
             painter.rotate(el_angle)
             painter.translate(-el_anchor)
-            painter.drawPixmap(dest_rect, self._ear_l, QRectF(self._ear_l.rect()))
+            draw_part("ear_left", self._ear_l)
             painter.restore()
 
         if self._ear_r and not self._ear_r.isNull():
@@ -295,7 +311,7 @@ class RiggedPetRenderer:
             painter.translate(er_anchor)
             painter.rotate(er_angle)
             painter.translate(-er_anchor)
-            painter.drawPixmap(dest_rect, self._ear_r, QRectF(self._ear_r.rect()))
+            draw_part("ear_right", self._ear_r)
             painter.restore()
 
         # 5. 头顶独立物理呆毛（弹簧微颤，超级灵动！）
@@ -308,7 +324,7 @@ class RiggedPetRenderer:
             painter.translate(ah_anchor)
             painter.rotate(ah_angle)
             painter.translate(-ah_anchor)
-            painter.drawPixmap(dest_rect, self._ahoge, QRectF(self._ahoge.rect()))
+            draw_part("ahoge", self._ahoge)
             painter.restore()
 
         # 6. 精细异色瞳追随鼠标 + 真实原画奶油肤色眼睑眨眼/笑眼/半眯眼
@@ -463,3 +479,5 @@ class RiggedPetRenderer:
                 painter.setBrush(QColor(236, 134, 146, 235))
                 painter.drawRoundedRect(QRectF(mx - mw, my - mh * 0.45, mw * 2.0, mh), mh * 0.45, mh * 0.45)
             painter.restore()
+
+

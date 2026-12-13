@@ -1,7 +1,7 @@
 """transcript.jsonl 的唯一解析层（Single Source of Truth）。
 
 以前这套逻辑在 adapters/antigravity/brain_bridge.py（Python）和
-adapters/antigravity/plan_watcher.js（JS）里各写了一遍，改一处就得改两处。
+adapters/antigravity/plan_watcher.js（JS，已删除）里各写了一遍，改一处就得改两处。
 现在只有这一份：
 
     records  ──parse_record()──▶  归一化事件流  ──▶  各消费方
@@ -170,8 +170,22 @@ def decode_jsonish(value: Any, depth: int = 3) -> Any:
     return value
 
 
+def initial_state(last_obj: Optional[Dict[str, Any]]) -> Tuple[str, str]:
+    """切到某个会话时，桌宠开场该是什么状态（(status, phase_label)）。
+
+    末尾一条记录是取消/异常，就不能假装「待机中」——否则一次崩溃会被静默跳过。
+    """
+    status = record_status(last_obj) if last_obj else ""
+    if status in RESULT_CANCELED:
+        return "error", "已中断"
+    if status and status not in RESULT_OK:
+        return "error", "出错了"
+    return "idle", "待机中"
+
+
 @dataclass(frozen=True)
 class ToolFacts:
+
     """一条 PLANNER_RESPONSE 里工具调用透露出来的全部信号。"""
 
     steps: List[Dict[str, Any]] = field(default_factory=list)
@@ -436,3 +450,5 @@ class TranscriptReader:
                 if facts.steps:
                     b.progress = progress_from_steps(facts.steps)
         return b
+
+

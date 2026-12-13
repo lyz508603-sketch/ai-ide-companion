@@ -8,3 +8,7 @@ node_modules/
 .DS_Store
 Thumbs.db
 engine/.runtime_state.json
+
+# 运行期本机状态（皮肤/脚底栏勾选等），不进版本库
+engine/.companion_prefs.json
+*.json.bak

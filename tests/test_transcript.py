@@ -1,4 +1,4 @@
-"""core.transcript 的回归测试：解析层是唯一一份，所以这里必须是那唯一一份的守门人。
+﻿"""core.transcript 的回归测试：解析层是唯一一份，所以这里必须是那唯一一份的守门人。
 
 跑法（仓库根目录）：
     python -m unittest discover -s tests -v
@@ -192,6 +192,19 @@ class FixtureReplayTest(unittest.TestCase):
         self.assertTrue(any(e.get("interrupted") for e in alerts))
 
 
+class InitialStateTest(unittest.TestCase):
+    def test_canceled_session_opens_in_error(self):
+        self.assertEqual(tx.initial_state({"status": "CANCELED"}), ("error", "已中断"))
+
+    def test_unknown_status_does_not_lie_idle(self):
+        self.assertEqual(tx.initial_state({"status": "FAILED"}), ("error", "出错了"))
+
+    def test_done_and_missing_status_open_idle(self):
+        self.assertEqual(tx.initial_state({"status": "DONE"}), ("idle", "待机中"))
+        self.assertEqual(tx.initial_state({"type": "SYSTEM_MESSAGE"}), ("idle", "待机中"))
+        self.assertEqual(tx.initial_state(None), ("idle", "待机中"))
+
+
 class TranscriptReaderTest(unittest.TestCase):
     def make_brain(self, tmp, records, sub="conv-a"):
         conv_dir = pathlib.Path(tmp) / sub
@@ -253,3 +266,4 @@ class TranscriptReaderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

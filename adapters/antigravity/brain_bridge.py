@@ -788,6 +788,7 @@ class BrainLiveBridge:
             self._token_usage["conv_hit_rate"] = b.hit_rate
             self._scan_usage_windows()
             self._last_window_scan = now
+            init_status, init_phase = tx.initial_state(last_obj)
             self._send({
                 "type": "pet_state",
                 "status": init_status,
@@ -935,3 +936,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
