@@ -18,7 +18,7 @@ function Resolve-Pythonw([string]$Explicit) {
 
 $PythonwExe = Resolve-Pythonw $Pythonw
 if (-not $PythonwExe) {
-    throw "没找到 Python。装一个 Python 3.10+ 并勾选 Add to PATH，或用 -Pythonw <路径> 指定。"
+    throw "Python not found. Install Python 3.10+ (Add to PATH) or pass -Pythonw <path>."
 }
 $Pythonw = $PythonwExe
 

@@ -94,93 +94,6 @@ def format_countdown(seconds: float) -> str:
     return f"{m}分钟"
 
 
-def read_powertools_quota_snapshot() -> Optional[Dict[str, Any]]:
-    """只读读取本机 agy-powertools 生成的 quota-snapshots.json（不修改原插件任何文件）。"""
-    candidates = [
-        companion_config.quota_snapshot_file(),
-        Path.home() / ".gemini" / "antigravity" / "plugin_data" / "agy-powertools" / "quota-snapshots.json",
-        Path.home()
-        / ".gemini"
-        / "antigravity"
-        / "sidecar_data"
-        / "agy-powertools"
-        / "inspector"
-        / "data"
-        / "quota-snapshots.json",
-    ]
-    snap_path = next((p for p in candidates if p.is_file()), None)
-    if not snap_path:
-        return None
-    try:
-        raw = json.loads(snap_path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict) or not raw:
-            return None
-        # 取最新观测的账号快照
-        best = max(
-            (v for v in raw.values() if isinstance(v, dict) and v.get("groups")),
-            key=lambda x: int(x.get("observedAt") or 0),
-            default=None,
-        )
-        if not best:
-            return None
-
-        now_ms = time.time() * 1000.0
-        parsed_groups: List[Dict[str, Any]] = []
-        gemini_5h_pct: Optional[float] = None
-        gemini_5h_reset: Optional[str] = None
-        gemini_wk_pct: Optional[float] = None
-        gemini_wk_reset: Optional[str] = None
-        min_pct: Optional[float] = None
-        min_reset: Optional[str] = None
-
-        for grp in best.get("groups") or []:
-            gname = str(grp.get("displayName") or "").strip() or "Model"
-            g_low = gname.lower()
-            is_gemini = "gemini" in g_low
-            b_list: List[Dict[str, Any]] = []
-            for b in grp.get("buckets") or []:
-                pct = b.get("remainingPercent")
-                if pct is None and b.get("remainingFraction") is not None:
-                    pct = float(b["remainingFraction"]) * 100.0
-                if pct is None:
-                    continue
-                pct = max(0.0, min(100.0, round(float(pct), 1)))
-                win = "weekly" if (b.get("window") == "weekly" or "weekly" in str(b.get("bucketId", "")).lower()) else "5h"
-                reset_ms = b.get("resetTimeMs") or b.get("resetAt")
-                reset_str = None
-                if isinstance(reset_ms, (int, float)) and reset_ms > now_ms:
-                    reset_str = format_countdown((reset_ms - now_ms) / 1000.0)
-                b_list.append({"window": win, "percent": pct, "reset_in": reset_str})
-
-                if is_gemini and win == "5h":
-                    gemini_5h_pct, gemini_5h_reset = pct, reset_str
-                elif is_gemini and win == "weekly":
-                    gemini_wk_pct, gemini_wk_reset = pct, reset_str
-                if min_pct is None or pct < min_pct:
-                    min_pct, min_reset = pct, reset_str
-            if b_list:
-                parsed_groups.append({"name": gname, "buckets": b_list})
-
-        if not parsed_groups:
-            return None
-
-        # 主显示优先取 Gemini（如果周限额更紧迫则优先反映最低剩余 %）
-        primary_pct = gemini_5h_pct if gemini_5h_pct is not None else min_pct
-        primary_reset = gemini_5h_reset if gemini_5h_pct is not None else min_reset
-        if gemini_wk_pct is not None and (primary_pct is None or gemini_wk_pct < primary_pct):
-            primary_pct = gemini_wk_pct
-            primary_reset = gemini_wk_reset
-
-        return {
-            "source": "agy-powertools",
-            "primary_percent": primary_pct,
-            "primary_reset_in": primary_reset,
-            "groups": parsed_groups,
-        }
-    except Exception:
-        return None
-
-
 # ---- 旧名字保留为别名：外部脚本/旧适配器还在按这些名字调用 --------------------
 # 实现全部在 core.transcript（唯一一份），这里只是转发，不再有第二份实现。
 clean_markdown_summary = tx.clean_summary
@@ -225,8 +138,36 @@ def _is_main_user_conversation(tfile: Path) -> bool:
         return False
 
 
+def _read_hook_active_session(max_age_sec: float = 300.0) -> Optional[Tuple[Path, Path]]:
+    """优先读取 Antigravity 生命周期钩子写下的当前活跃会话指针，精准绑定当前对话。"""
+    session_file = companion_config.active_session_file()
+    if not session_file.is_file():
+        return None
+    try:
+        data = json.loads(session_file.read_text(encoding="utf-8"))
+        updated_at = float(data.get("updated_at") or 0.0)
+        if updated_at <= 0 or (time.time() - updated_at) > max_age_sec:
+            return None
+        raw_tpath = str(data.get("transcript_path") or "").strip()
+        if raw_tpath:
+            tfile = Path(raw_tpath)
+            if tfile.is_file():
+                # 标准结构：<conv_dir>/.system_generated/logs/transcript.jsonl
+                if tfile.parent.name == "logs" and tfile.parent.parent.name == ".system_generated":
+                    conv_dir = tfile.parent.parent.parent
+                else:
+                    conv_dir = tfile.parent
+                return conv_dir, tfile
+    except Exception:
+        return None
+    return None
+
+
 def find_latest_transcript(brain_dir: Path) -> Optional[Tuple[Path, Path]]:
-    """返回最近活跃的主对话 (conv_dir, transcript_file)，自动忽略子代理目录。"""
+    """优先按 Antigravity Hook 绑定的活跃会话定位；缺失时回退到最近活跃主对话。"""
+    hooked = _read_hook_active_session()
+    if hooked is not None:
+        return hooked
     conv = tx.TranscriptReader(brain_dir).find_active(allow_fallback=True)
     if conv is None:
         return None
@@ -271,7 +212,7 @@ class BrainLiveBridge:
         self._last_sys_msg_ts: float = 0.0
 
     def _scan_usage_windows(self) -> Tuple[Optional[float], Optional[str], int]:
-        """跨所有本地对话精确统计 5h/今日有效消耗(新输入+输出)与缓存命中率，绝不瞎猜剩余%。"""
+        """完全独立扫描本地 transcript.jsonl，精确统计 5h/今日有效消耗、缓存命中率与滚动回血倒计时。"""
         now = time.time()
         cutoff_5h = now - 5 * 3600
         cutoff_5m = now - 300
@@ -285,6 +226,7 @@ class BrainLiveBridge:
         cache_5h = 0
         used_today = 0
         used_5m = 0
+        earliest_5h_ts: Optional[float] = None
 
         if self.brain_dir.is_dir():
             for entry in self.brain_dir.iterdir():
@@ -330,12 +272,20 @@ class BrainLiveBridge:
                         used_5h_in += inp
                         used_5h_out += out
                         cache_5h += c_read
+                        if tok > 0 and (earliest_5h_ts is None or ts < earliest_5h_ts):
+                            earliest_5h_ts = ts
                     if ts >= cutoff_5m:
                         used_5m += tok
 
         hit_denom = cache_5h + used_5h_in
         cache_hit_rate = round((cache_5h / hit_denom) * 100.0, 1) if hit_denom > 0 else 0.0
+        next_recovery_in: Optional[str] = None
+        if earliest_5h_ts is not None:
+            rem_sec = (earliest_5h_ts + 5 * 3600) - now
+            if rem_sec > 0:
+                next_recovery_in = format_countdown(rem_sec)
 
+        budget_5h = load_budget_5h()
         self._token_usage["window_5h_tokens"] = used_5h
         self._token_usage["window_5h_in"] = used_5h_in
         self._token_usage["window_5h_out"] = used_5h_out
@@ -343,28 +293,25 @@ class BrainLiveBridge:
         self._token_usage["cache_hit_rate"] = cache_hit_rate
         self._token_usage["today_tokens"] = used_today
         self._token_usage["window_5m_tokens"] = used_5m
+        self._token_usage["budget_5h_tokens"] = budget_5h
+        self._token_usage["next_recovery_in"] = next_recovery_in
 
-        pct, reset_in = self._poll_official_quota_only()
+        pct, reset_in = self._compute_quota_state()
         return pct, reset_in, used_5m
 
-    def _poll_official_quota_only(self) -> Tuple[Optional[float], Optional[str]]:
-        """只读取真实官方快照或 agy CLI；没有官方数据时返回 None，绝不伪造百分比。"""
-        pt_snap = read_powertools_quota_snapshot()
-        if pt_snap:
-            self._quota_source = "official"
-            self._quota_groups = pt_snap["groups"]
-            pct: Optional[float] = float(pt_snap["primary_percent"]) if pt_snap["primary_percent"] is not None else None
-            reset_in = pt_snap["primary_reset_in"]
-        elif self._agy_quota_percent is not None:
+    def _compute_quota_state(self) -> Tuple[Optional[float], Optional[str]]:
+        """独立计算额度状态：有官方 agy CLI 时优先取官方值，否则按本地 5h 滚动预算与回血倒计时计算。"""
+        self._quota_groups = None
+        if self._agy_quota_percent is not None:
             self._quota_source = "agy_cli"
-            self._quota_groups = None
-            pct = self._agy_quota_percent
-            reset_in = self._agy_reset_in
+            pct: Optional[float] = self._agy_quota_percent
+            reset_in: Optional[str] = self._agy_reset_in or self._token_usage.get("next_recovery_in")
         else:
-            self._quota_source = "none"
-            self._quota_groups = None
-            pct = None
-            reset_in = None
+            self._quota_source = "local_budget"
+            budget = max(50_000, int(self._token_usage.get("budget_5h_tokens") or load_budget_5h()))
+            used_5h = int(self._token_usage.get("window_5h_tokens") or 0)
+            pct = max(0.0, min(100.0, round((1.0 - used_5h / budget) * 100.0, 1)))
+            reset_in = self._token_usage.get("next_recovery_in")
 
         self._token_usage["quota_source"] = self._quota_source
         self._quota_percent = pct
@@ -373,9 +320,9 @@ class BrainLiveBridge:
 
     def _check_quota_alerts(self, pct: Optional[float], reset_in: Optional[str], used_5m: int) -> None:
         now = time.time()
-        reset_hint = f"（预计 {reset_in} 后重置）" if reset_in else ""
+        reset_hint = f"（预计 {reset_in} 后回血）" if reset_in else ""
+        quota_label = "官方额度" if self._quota_source == "agy_cli" else "5h 参考预算"
 
-        # 官方真实额度预警（仅在存在真实官方数值时触发）
         if pct is not None:
             if pct > 25.0:
                 self._warned_20 = False
@@ -389,7 +336,7 @@ class BrainLiveBridge:
                         "type": "bubble",
                         "status": "quota_low",
                         "phase_label": "额度严重告急",
-                        "title": f"官方额度只剩 {int(pct)}%！",
+                        "title": f"{quota_label}只剩 {int(pct)}%！",
                         "message": f"5小时已消耗 {self._token_usage.get('window_5h_tokens',0)/1000:.1f}k tok · 命中率 {self._token_usage.get('cache_hit_rate',0):.1f}%{reset_hint}",
                         "sticker": "panic",
                         "notify": True,
@@ -404,7 +351,7 @@ class BrainLiveBridge:
                         "type": "bubble",
                         "status": "quota_low",
                         "phase_label": "额度告急",
-                        "title": f"官方额度告急 · 剩 {int(pct)}%",
+                        "title": f"{quota_label}告急 · 剩 {int(pct)}%",
                         "message": f"注意控制消耗哦{reset_hint}",
                         "sticker": "panic",
                         "notify": True,
@@ -443,25 +390,15 @@ class BrainLiveBridge:
         td = self._token_usage.get("today_tokens", 0) / 1000.0
         cur = self._token_usage.get("total_tokens", 0) / 1000.0
         hit = self._token_usage.get("cache_hit_rate", 0.0)
+        budget_k = int(self._token_usage.get("budget_5h_tokens") or load_budget_5h()) / 1000.0
         lines: List[str] = [
-            f"5小时消耗：{w5:.1f}k tok · 命中率：{hit:.1f}%",
+            f"5小时消耗：{w5:.1f}k / {budget_k:.0f}k tok · 命中率：{hit:.1f}%",
             f"本轮对话：{cur:.1f}k · 今日累计：{td:.1f}k tok",
         ]
-        if self._quota_groups:
-            for g in self._quota_groups:
-                gname = str(g.get("name") or "模型")
-                if "gemini" in gname.lower():
-                    gname = "Gemini 模型"
-                elif "claude" in gname.lower() or "gpt" in gname.lower():
-                    gname = "Claude/GPT"
-                parts: List[str] = []
-                for b in g.get("buckets") or []:
-                    wlbl = "周剩" if b.get("window") == "weekly" else "5h剩"
-                    bpct = round(float(b.get("percent", 0)), 1)
-                    brst = f"({b['reset_in']})" if b.get("reset_in") else ""
-                    parts.append(f"{wlbl}{bpct:g}%{brst}")
-                if parts:
-                    lines.append(f"{gname}：{' · '.join(parts)}")
+        if reset_in:
+            lines.append(f"滚动窗口回血：预计 {reset_in} 后开始释放")
+        if self._quota_source == "agy_cli" and pct is not None:
+            lines.append(f"官方 CLI 剩余：{pct:g}%")
         msg = "\n".join(lines)
         urgent = (pct is not None) and (pct <= 20.0)
         self._send(
@@ -735,10 +672,10 @@ class BrainLiveBridge:
         if now - self._last_quota_poll >= 60.0:
             self._poll_agy_quota()
             self._last_quota_poll = now
-        # 1. 官方额度快照每 15 秒轻量检查：只要官方剩余 % 变了就立刻同步更新
+        # 1. 每 15 秒刷新一次本地预算/回血状态（零第三方插件依赖）
         if now - self._last_official_poll >= 15.0:
             self._last_official_poll = now
-            pct, reset_in = self._poll_official_quota_only()
+            pct, reset_in = self._compute_quota_state()
             if pct is not None and pct != self._last_official_pct:
                 self._last_official_pct = pct
                 self._check_quota_alerts(pct, reset_in, int(self._token_usage.get("window_5m_tokens", 0)))
@@ -835,7 +772,7 @@ class BrainLiveBridge:
 
 
 def _is_antigravity_alive() -> bool:
-    """无窗口检测本机 Antigravity.exe 是否仍在运行（用于反重力关闭时自动退出桌宠）。"""
+    """无窗口检测本机 Antigravity 相关主进程是否在运行（反重力关闭时自动退出桌宠）。"""
     if sys.platform != "win32":
         return True
     try:
@@ -843,12 +780,15 @@ def _is_antigravity_alive() -> bool:
         si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         si.wShowWindow = 0  # SW_HIDE
         out = subprocess.check_output(
-            ["tasklist", "/FI", "IMAGENAME eq Antigravity.exe", "/NH"],
+            ["tasklist", "/FO", "CSV", "/NH"],
             startupinfo=si,
             creationflags=subprocess.CREATE_NO_WINDOW,
             timeout=3,
-        ).decode("mbcs", errors="ignore")
-        return "Antigravity.exe" in out
+        ).decode("mbcs", errors="ignore").lower()
+        return any(
+            token in out
+            for token in ('"antigravity.exe"', '"antigravity-desktop.exe"', '"agy.exe"')
+        )
     except Exception:
         return True
 
@@ -870,9 +810,10 @@ def _acquire_bridge_mutex(port: int) -> Optional[int]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="反重力大脑实时桥接器（把任务进度与 AI 消息交给桌宠播报）")
     parser.add_argument("--port", type=int, default=int(companion_config.DEFAULTS["port"]))
-    parser.add_argument("--skin", default=str(companion_config.load_config().get("skin") or "default"))
+    parser.add_argument("--skin", default=None, help="初始皮肤 ID（留空则按用户偏好或默认皮肤）")
     parser.add_argument("--interval", type=float, default=0.8, help="监听轮询秒数")
     args = parser.parse_args()
+    target_skin = companion_config.load_preferred_skin(cli_skin=args.skin)
 
     _bridge_mutex = _acquire_bridge_mutex(args.port)
     if _bridge_mutex is None:
@@ -882,17 +823,17 @@ def main() -> int:
     engine_script = root / "engine" / "main.py"
 
     if not check_health(args.port):
-        print(f"[BrainBridge] 正在启动桌宠引擎 (skin={args.skin})...")
+        print(f"[BrainBridge] 正在启动桌宠引擎 (skin={target_skin})...")
         popen_kwargs: Dict[str, Any] = {"cwd": str(root)}
         if sys.platform == "win32":
             si = subprocess.STARTUPINFO()
             si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             si.wShowWindow = 5  # SW_SHOW，避免继承后台终端的 SW_HIDE
             popen_kwargs["startupinfo"] = si
-        subprocess.Popen(
-            [sys.executable, str(engine_script), "--port", str(args.port), "--skin", args.skin],
-            **popen_kwargs,
-        )
+        cmd = [sys.executable, str(engine_script), "--port", str(args.port)]
+        if args.skin or companion_config.get_locked_skin():
+            cmd.extend(["--skin", target_skin])
+        subprocess.Popen(cmd, **popen_kwargs)
         for _ in range(20):
             time.sleep(0.4)
             if check_health(args.port):

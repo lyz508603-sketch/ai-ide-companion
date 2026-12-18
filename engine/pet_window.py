@@ -22,9 +22,10 @@ from PyQt6.QtGui import (
     QRegion,
 )
 from PyQt6.QtOpenGLWidgets import QOpenGLWidget
+from PyQt6.QtWidgets import QFileDialog, QInputDialog
 
 from bubble_widget import BubbleWidget
-from config import load_prefs, save_prefs
+from config import DEFAULT_SKIN, load_prefs, save_prefs, user_skins_dir
 from live2d_canvas import (
     Live2DRenderer,
     MEME_ACTIONS,
@@ -48,15 +49,17 @@ class PetWindow(QOpenGLWidget):
     def __init__(
         self,
         slot_loader: SlotLoader,
-        skin_id: str = "default",
+        skin_id: str = DEFAULT_SKIN,
         pet_id: str = "antigravity_main",
         source: str = "antigravity",
+        locked_skin: Optional[str] = None,
     ):
         super().__init__()
         self.slot_loader = slot_loader
         self.pet_id = pet_id
         self.source = source
-        self.skin: PetSkin = self.slot_loader.load_skin(skin_id)
+        self._locked_skin: Optional[str] = (locked_skin or slot_loader.locked_skin or "").strip() or None
+        self.skin: PetSkin = self.slot_loader.load_skin(self._locked_skin or skin_id)
 
         self._status = "idle"
         self._prev_status = "idle"
@@ -70,7 +73,11 @@ class PetWindow(QOpenGLWidget):
         self._recent_messages: List[Dict[str, str]] = []
         self._window_hint: Dict[str, Any] = {"pid": None, "title_keywords": ["Antigravity"]}
         self._always_on_top = True
-        self._user_scale = 1.0
+        try:
+            saved_scale = float(load_prefs().get("scale", 1.0))
+            self._user_scale = max(0.6, min(1.8, saved_scale))
+        except Exception:
+            self._user_scale = 1.0
 
         self._dragging = False
         self._drag_start_global = QPoint()
@@ -90,7 +97,8 @@ class PetWindow(QOpenGLWidget):
 
         # 默认稳稳站立陪伴（不自己突然左右转身乱跑；右键菜单随时可开启自主散步）
         self._allow_wander = False
-        self._allow_page_interact = True
+        # 默认静默陪伴，不主动偷看页面或深夜弹气泡打扰（右键菜单可按需开启）
+        self._allow_page_interact = False
         self._facing_left = False
         self._walking = False
         self._walk_target_x: Optional[int] = None
@@ -139,7 +147,10 @@ class PetWindow(QOpenGLWidget):
         self._setup_window_flags()
         # 紧凑画布边距（不调用 setMask，避免 Windows 下透明 QOpenGLWidget 被系统裁切）
         self._canvas_pad = 10
-        self.resize(self.skin.width + self._canvas_pad * 2, self.skin.height + 24 + self._canvas_pad)
+        self.resize(
+            int(self.skin.width * self._user_scale) + self._canvas_pad * 2,
+            int(self.skin.height * self._user_scale) + 28 + self._canvas_pad,
+        )
         self._move_to_bottom_right()
 
         self.bubble = BubbleWidget()
@@ -319,30 +330,10 @@ class PetWindow(QOpenGLWidget):
                 alive_z.append(z)
         self._zzz_particles = alive_z
 
-        # 感知当前前台桌面页面（每 3 秒检查一次，3 分钟冷却防打扰）
+        # 感知当前前台桌面页面（仅在用户手动开启时生效）
         if self._allow_page_interact and (now - self._last_fg_poll_ts) >= 3.0:
             self._last_fg_poll_ts = now
             self._check_foreground_page_interaction(now)
-            # 深夜关怀（00:00 ~ 05:00 提醒一次）
-            hour = time.localtime(now).tm_hour
-            if (not self._late_night_reminded) and (0 <= hour < 5) and (not self.bubble.isVisible()):
-                self._late_night_reminded = True
-                self.show_bubble(
-                    "都这么晚还在肝代码呀…注意护眼，早点休息喵~",
-                    sticker=self.skin.get_sticker("goodnight"),
-                    urgent=False,
-                    title="深夜星光提醒",
-                )
-
-        # 待机时偶尔自己冒一个动态表情包跟你贴贴互动（不吵人）
-        if (
-            self._status == "idle"
-            and (not self._dragging)
-            and (not self.bubble.isVisible())
-            and now >= self._next_auto_sticker_ts
-        ):
-            self._next_auto_sticker_ts = now + random.uniform(110.0, 200.0)
-            self._send_random_sticker_bubble()
 
         self.update()
 
@@ -382,22 +373,7 @@ class PetWindow(QOpenGLWidget):
         return lines
 
     def _show_quota_card_bubble(self) -> None:
-        lines = self._format_quota_card_lines()
-        if lines:
-            self.show_bubble(
-                "\n".join(lines),
-                sticker=self.skin.get_sticker("panic" if (self._quota_percent or 100) <= 20 else "sparkle"),
-                urgent=(self._quota_percent is not None and self._quota_percent <= 20),
-                title="反重力官方实时用量",
-            )
-            return
-        pct = int(self._quota_percent) if self._quota_percent is not None else 100
-        self.show_bubble(
-            f"5小时窗口剩余 {pct}%（回血 {self._quota_reset_in or '计算中'}）",
-            sticker=self.skin.get_sticker("sparkle"),
-            urgent=False,
-            title="当前额度状态",
-        )
+        self._announce_quota_now()
 
     def _show_steps_checklist_bubble(self) -> None:
         if not self._task_progress or not self._task_progress.get("steps"):
@@ -419,11 +395,10 @@ class PetWindow(QOpenGLWidget):
         )
 
     def _start_idle_sticker_action(self) -> None:
-        """待机时随机把全部 20 个动态表情包直接拿来当猫娘本体动作轮流表演（静默不弹气泡）。"""
+        """待机时只轮播轻松可爱的日常表情包（避免把报错/告急/干活类表情当待机动作误导用户）。"""
         pool = [
-            "milktea", "slacking", "blep", "stare", "charge", "cuddle", "heart", "like",
-            "sparkle", "thinking", "working", "plan", "poke", "sleepy", "goodnight",
-            "done", "hiss", "panic", "crash", "error",
+            "milktea", "slacking", "blep", "stare", "charge",
+            "cuddle", "heart", "like", "sparkle", "sleepy",
         ]
         random.shuffle(pool)
         dpr = max(1.0, float(self.devicePixelRatioF()))
@@ -558,6 +533,9 @@ class PetWindow(QOpenGLWidget):
             "quota_reset_in": self._quota_reset_in,
             "status": self._status,
             "skin": self.skin.skin_id,
+            "skin_name": self.skin.name,
+            "locked_skin": self._locked_skin,
+            "available_skins": self.slot_loader.list_skins(),
             "timestamp": time.time(),
         }
 
@@ -586,10 +564,33 @@ class PetWindow(QOpenGLWidget):
         else:
             self._live2d.set_model(None)
 
-    def set_skin(self, skin_id: str) -> None:
+    def set_skin(self, skin_id: str, announce: bool = True) -> bool:
+        if self._locked_skin:
+            target_id = self._locked_skin
+            if announce and skin_id and skin_id != self._locked_skin:
+                self.show_bubble(
+                    f"当前处于形象锁定模式（{self._locked_skin}），未切换形象。",
+                    sticker=self.skin.get_sticker("sparkle"),
+                    urgent=False,
+                    title="形象已锁定",
+                )
+            return False
+
+        available = self.slot_loader.list_skins()
+        if skin_id not in available:
+            if announce:
+                self.show_bubble(
+                    f"没找到名为「{skin_id}」的形象哦，可用：{', '.join(available)}",
+                    sticker=self.skin.get_sticker("plan"),
+                    urgent=False,
+                    title="未找到该形象",
+                )
+            return False
+
         old_center_x = self.x() + self.width() // 2
         old_bottom_y = self.y() + self.height()
         self.skin = self.slot_loader.load_skin(skin_id)
+        save_prefs(skin=self.skin.skin_id)
         new_w = int(self.skin.width * self._user_scale) + self._canvas_pad * 2
         new_h = int(self.skin.height * self._user_scale) + 28 + self._canvas_pad
         self.resize(new_w, new_h)
@@ -597,6 +598,17 @@ class PetWindow(QOpenGLWidget):
         self._sync_live2d_canvas()
         self._load_state_media()
         self.update()
+        if announce:
+            hint = ""
+            if self.skin.is_live2d and not is_live2d_available():
+                hint = "\n（提示：本机未安装 live2d-py，当前以静态/兜底方式展示）"
+            self.show_bubble(
+                f"已切换为「{self.skin.name}」啦！{hint}",
+                sticker=self.skin.get_sticker("sparkle"),
+                urgent=False,
+                title="换装完成 ✨",
+            )
+        return True
 
     def apply_state(
         self,
@@ -714,7 +726,13 @@ class PetWindow(QOpenGLWidget):
         target_size = QSize(max(96, target_w), max(96, target_h))
         if ext in (".gif", ".webp"):
             movie = QMovie(str(asset))
-            movie.setScaledSize(target_size)
+            movie.jumpToFrame(0)
+            frame_sz = movie.currentImage().size()
+            if frame_sz.width() > 0 and frame_sz.height() > 0:
+                scaled_sz = frame_sz.scaled(target_size, Qt.AspectRatioMode.KeepAspectRatio)
+                movie.setScaledSize(scaled_sz)
+            else:
+                movie.setScaledSize(target_size)
             movie.frameChanged.connect(self.update)
             movie.start()
             self._current_movie = movie
@@ -987,23 +1005,26 @@ class PetWindow(QOpenGLWidget):
         td = u.get("today_tokens", 0) / 1000.0
         cur_k = u.get("total_tokens", 0) / 1000.0
         hit = u.get("cache_hit_rate", 0.0)
+        budget_k = int(u.get("budget_5h_tokens") or 1_500_000) / 1000.0
+        src = str(u.get("quota_source") or "local_budget")
 
         lines = [
-            f"5小时有效消耗：{w5:.1f}k tok（入 {w5_in:.1f}k / 出 {w5_out:.1f}k）",
+            f"5小时有效消耗：{w5:.1f}k / {budget_k:.0f}k tok（入 {w5_in:.1f}k / 出 {w5_out:.1f}k）",
             f"缓存命中率：{hit:.1f}% · 今日累计：{td:.1f}k · 本轮：{cur_k:.1f}k",
         ]
-        if self._quota_groups:
-            lines.extend(self._format_quota_card_lines())
-        elif self._quota_percent is not None:
-            rst = f"（{self._quota_reset_in}后重置）" if self._quota_reset_in else ""
-            lines.append(f"官方额度剩余：{int(self._quota_percent)}%{rst}")
+        if self._quota_percent is not None:
+            label = "官方 CLI 剩余" if src == "agy_cli" else "5小时预算剩余"
+            rst = f"（预计 {self._quota_reset_in} 后回血）" if self._quota_reset_in else ""
+            lines.append(f"{label}：{int(round(self._quota_percent))}%{rst}")
+        elif self._quota_reset_in:
+            lines.append(f"滚动窗口回血：预计 {self._quota_reset_in} 后开始释放")
 
         urgent = (self._quota_percent is not None) and (self._quota_percent <= 20.0)
         self.show_bubble(
             "\n".join(lines),
             sticker=self.skin.get_sticker("panic" if urgent else "sparkle"),
             urgent=urgent,
-            title=f"真实用量账单 · {now_str}",
+            title=f"反重力真实用量账单 · {now_str}",
         )
 
     def _set_budget_5h(self, tokens: int) -> None:
@@ -1028,10 +1049,59 @@ class PetWindow(QOpenGLWidget):
             except Exception:
                 pass
 
+    def _open_custom_skins_folder(self) -> None:
+        custom_dir = user_skins_dir()
+        custom_dir.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            try:
+                import os
+                os.startfile(str(custom_dir))
+            except Exception:
+                pass
+
+    def _import_custom_skin_dialog(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "选择要导入的桌宠形象图片或动图",
+            "",
+            "图片与动图 (*.png *.gif *.webp *.jpg *.jpeg);;所有文件 (*.*)",
+        )
+        if not file_path:
+            return
+        src = Path(file_path)
+        name, ok = QInputDialog.getText(
+            self,
+            "给新形象起个名字",
+            "请输入桌宠形象名称（支持中文，留空则使用文件名）：",
+            text=src.stem,
+        )
+        if not ok:
+            return
+        try:
+            new_id = self.slot_loader.import_image_skin(src, name or src.stem, target_root=user_skins_dir())
+            self.set_skin(new_id, announce=True)
+        except Exception as exc:
+            self.show_bubble(
+                f"导入形象失败：{exc}",
+                sticker=self.skin.get_sticker("error"),
+                urgent=False,
+                title="导入失败",
+            )
+
+    def _refresh_skins(self) -> None:
+        skins = self.slot_loader.list_skins()
+        self.show_bubble(
+            f"已重新扫描形象目录，共发现 {len(skins)} 套可用形象：{', '.join(skins)}",
+            sticker=self.skin.get_sticker("sparkle"),
+            urgent=False,
+            title="形象列表已刷新",
+        )
+
     def _set_scale_preset(self, scale: float) -> None:
         old_center_x = self.x() + self.width() // 2
         old_bottom_y = self.y() + self.height()
         self._user_scale = max(0.6, min(1.8, scale))
+        save_prefs(scale=round(self._user_scale, 2))
         new_w = int(self.skin.width * self._user_scale) + self._canvas_pad * 2
         new_h = int(self.skin.height * self._user_scale) + 28 + self._canvas_pad
         self.resize(new_w, new_h)

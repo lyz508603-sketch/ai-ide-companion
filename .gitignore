@@ -12,3 +12,6 @@ engine/.runtime_state.json
 # 运行期本机状态（皮肤/脚底栏勾选等），不进版本库
 engine/.companion_prefs.json
 *.json.bak
+
+# 打包产物（通过 GitHub Releases 分发，不进入源码历史）
+dist/

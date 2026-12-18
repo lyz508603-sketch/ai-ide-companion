@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 SUPPORTED_EXTENSIONS = (".webp", ".gif", ".png", ".jpg", ".jpeg")
+DEFAULT_SKIN_ID = "zipzippipe-gemini"
+LOCKED_SKIN_ID = DEFAULT_SKIN_ID
 
 DEFAULT_STATE_META: Dict[str, Tuple[str, str, str, str]] = {
     "idle": ("待机中", "#7F9CFF", "#C7D8FF", "(・ω・)"),
@@ -117,39 +121,191 @@ def discover_live2d_model(skin_dir: Path, explicit_rel: str = "") -> Tuple[Optio
     return None, 3
 
 
-class SlotLoader:
-    """管理 slots/pet/ 下的所有桌宠皮肤包（图片/GIF 与零配置 Live2D）。"""
+def _find_first_image(skin_dir: Path) -> Optional[Path]:
+    """在皮肤根目录寻找第一张可用的图片/动图（用于零配置单图皮肤）。"""
+    if not skin_dir.is_dir():
+        return None
+    for stem in ("idle", "main", "stand", "avatar", "pet"):
+        for ext in SUPPORTED_EXTENSIONS:
+            cand = skin_dir / f"{stem}{ext}"
+            if cand.is_file():
+                return cand
+    for entry in sorted(skin_dir.iterdir()):
+        if entry.is_file() and entry.suffix.lower() in SUPPORTED_EXTENSIONS:
+            return entry
+    return None
 
-    def __init__(self, slots_root: Path):
+
+class SlotLoader:
+    """管理内置 slots/pet/ 与用户自定义目录下的所有桌宠皮肤包（图片/GIF、2.5D骨骼、零配置 Live2D）。"""
+
+    def __init__(
+        self,
+        slots_root: Path,
+        extra_roots: Optional[List[Path]] = None,
+        locked_skin: Optional[str] = None,
+    ):
         self.slots_root = slots_root
+        self.extra_roots: List[Path] = [Path(r) for r in (extra_roots or []) if r]
+        self.locked_skin: Optional[str] = (locked_skin or "").strip() or None
+
+    def _search_roots(self) -> List[Path]:
+        # 用户自定义目录在前，允许用户自定义皮肤覆盖同名内置皮肤
+        roots: List[Path] = []
+        for r in [*self.extra_roots, self.slots_root]:
+            if r not in roots:
+                roots.append(r)
+        return roots
+
+    def _locate_skin_dir(self, skin_id: str) -> Optional[Path]:
+        for root in self._search_roots():
+            cand = root / skin_id
+            if cand.is_dir():
+                return cand
+        return None
+
+    def _is_valid_skin_dir(self, entry: Path) -> bool:
+        if not entry.is_dir() or entry.name.startswith("."):
+            return False
+        if (entry / "skin.json").is_file():
+            return True
+        model_path, _ = discover_live2d_model(entry)
+        if model_path is not None:
+            return True
+        return _find_first_image(entry) is not None
 
     def list_skins(self) -> List[str]:
-        if not self.slots_root.is_dir():
-            return []
-        skins: List[str] = []
-        for entry in sorted(self.slots_root.iterdir()):
-            if not entry.is_dir():
+        if self.locked_skin:
+            locked_dir = self._locate_skin_dir(self.locked_skin)
+            if locked_dir is not None and self._is_valid_skin_dir(locked_dir):
+                return [self.locked_skin]
+        found: List[str] = []
+        seen: set[str] = set()
+        for root in self._search_roots():
+            if not root.is_dir():
                 continue
-            if (entry / "skin.json").is_file():
-                skins.append(entry.name)
+            for entry in sorted(root.iterdir()):
+                if entry.name in seen:
+                    continue
+                if self._is_valid_skin_dir(entry):
+                    seen.add(entry.name)
+                    found.append(entry.name)
+        return found
+
+    def describe_skins(self) -> List[Dict[str, str]]:
+        """返回所有可用皮肤的简要元信息，供右键菜单与外部接口展示。"""
+        items: List[Dict[str, str]] = []
+        for sid in self.list_skins():
+            skin = self.load_skin(sid)
+            if skin.is_live2d:
+                kind = "Live2D"
+            elif skin.rig_dir is not None:
+                kind = "2.5D骨骼"
+            elif skin.skin_id == "default" and not any(st.asset_path for st in skin.states.values()):
+                kind = "内置矢量"
             else:
-                model_path, _ = discover_live2d_model(entry)
-                if model_path is not None:
-                    skins.append(entry.name)
-        return skins
+                kind = "图片/动图"
+            source = "custom" if any(self._is_under(skin.root_dir, r) for r in self.extra_roots) else "builtin"
+            items.append(
+                {
+                    "id": skin.skin_id,
+                    "name": skin.name,
+                    "renderer": skin.renderer,
+                    "kind": kind,
+                    "source": source,
+                }
+            )
+        return items
 
-    def load_skin(self, skin_id: str = "default") -> PetSkin:
-        skin_dir = self.slots_root / skin_id
+    @staticmethod
+    def _is_under(child: Path, parent: Path) -> bool:
+        try:
+            child.resolve().relative_to(parent.resolve())
+            return True
+        except Exception:
+            return False
+
+    def import_image_skin(
+        self,
+        image_path: Path,
+        display_name: str,
+        target_root: Optional[Path] = None,
+    ) -> str:
+        """把单张 PNG/GIF/WebP/JPG 导入为一个完整的自定义皮肤目录并返回 skin_id。"""
+        src = Path(image_path)
+        if not src.is_file() or src.suffix.lower() not in SUPPORTED_EXTENSIONS:
+            raise ValueError(f"不支持的图片格式：{src.name}")
+
+        dest_base = Path(target_root) if target_root else (self.extra_roots[0] if self.extra_roots else self.slots_root)
+        dest_base.mkdir(parents=True, exist_ok=True)
+
+        clean_name = display_name.strip() or src.stem
+        slug = re.sub(r"[^a-zA-Z0-9_\-\u4e00-\u9fff]+", "_", clean_name).strip("_") or "custom_pet"
+        skin_id = slug
+        idx = 2
+        while (dest_base / skin_id).exists():
+            skin_id = f"{slug}_{idx}"
+            idx += 1
+
+        skin_dir = dest_base / skin_id
+        skin_dir.mkdir(parents=True, exist_ok=True)
+        asset_name = f"idle{src.suffix.lower()}"
+        shutil.copy2(src, skin_dir / asset_name)
+
+        # 按图片原比例计算最舒适的展示画布尺寸（宽/高控制在 120~196 之间）
+        width, height = 160, 160
+        try:
+            from PIL import Image
+
+            with Image.open(src) as img:
+                iw, ih = img.size
+            if iw > 0 and ih > 0:
+                ratio = iw / float(ih)
+                if ratio >= 1.0:
+                    width = 180
+                    height = max(110, min(180, int(round(180 / ratio))))
+                else:
+                    height = 192
+                    width = max(110, min(180, int(round(192 * ratio))))
+        except Exception:
+            pass
+
+        manifest = {
+            "id": skin_id,
+            "name": clean_name,
+            "version": "1.0.0",
+            "author": "Custom Import",
+            "renderer": "image",
+            "size": {"width": width, "height": height},
+            "states": {
+                st_id: {
+                    "asset": asset_name,
+                    "label": lbl,
+                    "color": col,
+                    "accent": acc,
+                    "kaomoji": kao,
+                }
+                for st_id, (lbl, col, acc, kao) in DEFAULT_STATE_META.items()
+            },
+        }
+        (skin_dir / "skin.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        return skin_id
+
+    def load_skin(self, skin_id: str = DEFAULT_SKIN_ID) -> PetSkin:
+        if self.locked_skin:
+            locked_dir = self._locate_skin_dir(self.locked_skin)
+            if locked_dir is not None and self._is_valid_skin_dir(locked_dir):
+                skin_id = self.locked_skin
+
+        skin_dir = self._locate_skin_dir(skin_id)
+        if skin_dir is None or not self._is_valid_skin_dir(skin_dir):
+            # 兜底：优先 default，否则第一个可用皮肤
+            available = self.list_skins()
+            fallback_id = "default" if "default" in available else (available[0] if available else "default")
+            skin_id = fallback_id
+            skin_dir = self._locate_skin_dir(skin_id) or (self.slots_root / "default")
+
         manifest_path = skin_dir / "skin.json"
-        auto_model, auto_ver = discover_live2d_model(skin_dir) if skin_dir.is_dir() else (None, 3)
-
-        if not manifest_path.is_file() and auto_model is None:
-            # 回退到 default
-            skin_id = "default"
-            skin_dir = self.slots_root / "default"
-            manifest_path = skin_dir / "skin.json"
-            auto_model, auto_ver = discover_live2d_model(skin_dir) if skin_dir.is_dir() else (None, 3)
-
         raw: dict = {}
         if manifest_path.is_file():
             try:
@@ -168,15 +324,18 @@ class SlotLoader:
             renderer = "image"
 
         size = raw.get("size") or {}
-        default_w = 240 if renderer == "live2d" else 148
-        default_h = 270 if renderer == "live2d" else 148
+        default_w = 240 if renderer == "live2d" else 160
+        default_h = 270 if renderer == "live2d" else 160
         width = int(size.get("width", default_w))
         height = int(size.get("height", default_h))
 
+        fallback_image = _find_first_image(skin_dir) if renderer != "live2d" else None
         states: Dict[str, StateVisual] = {}
         for st_id, st_cfg in (raw.get("states") or {}).items():
             asset_rel = (st_cfg.get("asset") or "").strip()
             asset_path = self._resolve_asset(skin_dir, asset_rel, st_id)
+            if asset_path is None and skin_id != "default":
+                asset_path = fallback_image
             states[st_id] = StateVisual(
                 state_id=st_id,
                 asset_path=asset_path,
@@ -186,10 +345,13 @@ class SlotLoader:
                 kaomoji=str(st_cfg.get("kaomoji", "(・ω・)")),
                 default_bubble=str(st_cfg.get("default_bubble", "")),
             )
-        # 补齐默认状态标签（方便零配置 Live2D 皮肤直接使用全部状态）
+        # 补齐默认状态标签（方便零配置 Live2D 或单图皮肤直接使用全部状态）
         for st_id, (lbl, col, acc, kao) in DEFAULT_STATE_META.items():
             if st_id not in states:
-                states[st_id] = StateVisual(st_id, None, lbl, col, acc, kao, "")
+                auto_asset = self._resolve_asset(skin_dir, "", st_id) or (
+                    fallback_image if skin_id != "default" else None
+                )
+                states[st_id] = StateVisual(st_id, auto_asset, lbl, col, acc, kao, "")
 
         stickers: Dict[str, StickerVisual] = {}
         for stk_id, stk_cfg in (raw.get("stickers") or {}).items():
@@ -201,7 +363,7 @@ class SlotLoader:
                 fallback_emoji=str(stk_cfg.get("fallback_emoji", "✨")),
             )
 
-        # 若当前 Live2D 皮肤包没有自带表情包，自动复用 zipzippipe-gemini 的 20 个动态表情包作为联动兜底
+        # 若当前皮肤包没有自带表情包，自动复用 zipzippipe-gemini 的 20 个动态表情包作为联动兜底
         fallback_stk = self.slots_root / "zipzippipe-gemini" / "stickers"
         if not fallback_stk.is_dir():
             fallback_stk = None

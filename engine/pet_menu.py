@@ -70,6 +70,13 @@ QUOTA_REPORT_INTERVALS = [
     ("关闭定时播报（仅告急提醒）", 0),
 ]
 
+BUDGET_5H_PRESETS = [
+    ("500k Token（轻度提醒）", 500_000),
+    ("1.5M Token（标准推荐）", 1_500_000),
+    ("3.0M Token（重度开发）", 3_000_000),
+    ("5.0M Token（超高配额）", 5_000_000),
+]
+
 
 def _disabled(menu: QMenu, text: str) -> QAction:
     act = QAction(text, menu)
@@ -87,6 +94,10 @@ def build_context_menu(win: "PetWindow") -> QMenu:
     focus_act = QAction("✦ 立即切回反重力窗口（或点气泡）", menu)
     focus_act.triggered.connect(win._on_bubble_clicked)
     menu.addAction(focus_act)
+    if win._locked_skin:
+        _disabled(menu, "🐾 Antigravity 专属伴侣 · Gemini 猫娘（已锁定形象）")
+    else:
+        _disabled(menu, f"🐾 AI IDE 桌面伴侣 · {win.skin.name}")
     _disabled(menu, "💡 快捷：单击=进度 · 双击=额度 · 三连戳=彩蛋")
     menu.addSeparator()
 
@@ -108,17 +119,16 @@ def build_context_menu(win: "PetWindow") -> QMenu:
         td_k = win._token_usage.get("today_tokens", 0) / 1000.0
         _disabled(menu, f"📊 5h耗 {w5:.1f}k · 命中 {hit:.1f}% · 今日 {td_k:.1f}k · 本轮 {cur_k:.1f}k")
 
-    if win._quota_groups:
-        for line in win._format_quota_card_lines():
-            _disabled(menu, line)
-    elif win._quota_percent is not None:
-        quota_text = f"⚡ 官方额度剩余：{int(win._quota_percent)}%"
+    if win._quota_percent is not None:
+        src = str((win._token_usage or {}).get("quota_source") or "local_budget")
+        q_lbl = "官方 CLI 剩余" if src == "agy_cli" else "5h 预算剩余"
+        quota_text = f"⚡ {q_lbl}：{int(round(win._quota_percent))}%"
         if win._quota_reset_in:
-            quota_text += f"（{win._quota_reset_in}后重置）"
+            quota_text += f"（预计 {win._quota_reset_in} 后回血）"
         _disabled(menu, quota_text)
 
-    report_menu = menu.addMenu("⏰ 定时播报用量")
-    now_rep_act = QAction("📢 立即播报一次额度", report_menu)
+    report_menu = menu.addMenu("⏰ 定时播报与预算")
+    now_rep_act = QAction("📢 立即播报一次真实用量", report_menu)
     now_rep_act.triggered.connect(win._announce_quota_now)
     report_menu.addAction(now_rep_act)
     report_menu.addSeparator()
@@ -129,6 +139,15 @@ def build_context_menu(win: "PetWindow") -> QMenu:
         r_act.setChecked(cur_interval == r_val)
         r_act.triggered.connect(lambda _c=False, v=r_val: win._set_quota_report_interval_min(v))
         report_menu.addAction(r_act)
+    report_menu.addSeparator()
+    budget_menu = report_menu.addMenu("🎯 5小时提醒预算阈值")
+    cur_budget = int((win._token_usage or {}).get("budget_5h_tokens") or 1_500_000)
+    for b_label, b_val in BUDGET_5H_PRESETS:
+        b_act = QAction(b_label, budget_menu)
+        b_act.setCheckable(True)
+        b_act.setChecked(cur_budget == b_val)
+        b_act.triggered.connect(lambda _c=False, v=b_val: win._set_budget_5h(v))
+        budget_menu.addAction(b_act)
 
     # 3. 最近消息速查
     hist_menu = menu.addMenu("💬 最近消息速查（点哪条重看）")
@@ -179,18 +198,27 @@ def build_context_menu(win: "PetWindow") -> QMenu:
         )
         act_menu.addAction(act)
 
-    # 5. 皮肤与插槽管理
-    skin_menu = menu.addMenu("🎨 换皮插槽（slots/pet）")
-    for sid in win.slot_loader.list_skins():
-        s_act = QAction(sid, skin_menu)
-        s_act.setCheckable(True)
-        s_act.setChecked(sid == win.skin.skin_id)
-        s_act.triggered.connect(lambda _checked=False, target=sid: win.set_skin(target))
-        skin_menu.addAction(s_act)
-    skin_menu.addSeparator()
-    open_skin_act = QAction("📂 打开当前皮肤文件夹", skin_menu)
-    open_skin_act.triggered.connect(win._open_skin_folder)
-    skin_menu.addAction(open_skin_act)
+    # 5. 形象切换菜单（未锁定时开放全部内置与自定义形象）
+    if not win._locked_skin:
+        skin_items = win.slot_loader.describe_skins()
+        skin_menu = menu.addMenu(f"🎨 切换桌宠形象（{len(skin_items)}套）")
+        for item in skin_items:
+            tag = f"[{item['kind']}]"
+            s_act = QAction(f"{item['name']}  {tag}", skin_menu)
+            s_act.setCheckable(True)
+            s_act.setChecked(item["id"] == win.skin.skin_id)
+            s_act.triggered.connect(lambda _c=False, sid=item["id"]: win.set_skin(sid, announce=True))
+            skin_menu.addAction(s_act)
+        skin_menu.addSeparator()
+        imp_act = QAction("➕ 导入图片 / GIF 作为新形象...", skin_menu)
+        imp_act.triggered.connect(win._import_custom_skin_dialog)
+        skin_menu.addAction(imp_act)
+        custom_dir_act = QAction("📂 打开自定义形象目录（可放 Live2D 模型）", skin_menu)
+        custom_dir_act.triggered.connect(win._open_custom_skins_folder)
+        skin_menu.addAction(custom_dir_act)
+        ref_act = QAction("🔄 刷新形象列表", skin_menu)
+        ref_act.triggered.connect(win._refresh_skins)
+        skin_menu.addAction(ref_act)
 
     # 6. 桌宠偏好设置
     pref_menu = menu.addMenu("⚙️ 桌宠设置（大小/行为）")
@@ -221,6 +249,10 @@ def build_context_menu(win: "PetWindow") -> QMenu:
     reset_pos_act = QAction("归位到屏幕右下角", pref_menu)
     reset_pos_act.triggered.connect(win._move_to_bottom_right)
     pref_menu.addAction(reset_pos_act)
+
+    open_skin_act = QAction("📂 打开当前形象素材目录", pref_menu)
+    open_skin_act.triggered.connect(win._open_skin_folder)
+    pref_menu.addAction(open_skin_act)
 
     menu.addSeparator()
 

@@ -25,7 +25,7 @@ if str(_ENGINE_DIR) not in sys.path:
 import config as companion_config  # noqa: E402
 
 PORT = int(companion_config.DEFAULTS["port"])
-DEFAULT_SKIN = str(companion_config.load_config().get("skin") or "default")
+DEFAULT_SKIN = companion_config.LOCKED_SKIN
 CHECK_INTERVAL_SEC = 3.0
 
 
@@ -43,7 +43,7 @@ def _acquire_watchdog_mutex() -> Optional[int]:
 
 
 def _is_antigravity_running() -> bool:
-    """用无窗口 tasklist 检测 Antigravity.exe 是否在运行。"""
+    """用无窗口 tasklist 检测 Antigravity 相关主进程是否在运行（兼容桌面版与 IDE 版）。"""
     if sys.platform != "win32":
         return True
     try:
@@ -51,12 +51,15 @@ def _is_antigravity_running() -> bool:
         si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         si.wShowWindow = 0  # SW_HIDE
         out = subprocess.check_output(
-            ["tasklist", "/FI", "IMAGENAME eq Antigravity.exe", "/NH"],
+            ["tasklist", "/FO", "CSV", "/NH"],
             startupinfo=si,
             creationflags=subprocess.CREATE_NO_WINDOW,
             timeout=3,
-        ).decode("mbcs", errors="ignore")
-        return "Antigravity.exe" in out
+        ).decode("mbcs", errors="ignore").lower()
+        return any(
+            token in out
+            for token in ('"antigravity.exe"', '"antigravity-desktop.exe"', '"agy.exe"')
+        )
     except Exception:
         return False
 
@@ -87,15 +90,7 @@ def _send_unregister(port: int = PORT) -> None:
 
 
 def _load_default_skin(root: Path) -> str:
-    prefs = companion_config.prefs_file()
-    if prefs.is_file():
-        try:
-            s = json.loads(prefs.read_text(encoding="utf-8")).get("default_skin")
-            if isinstance(s, str) and s.strip():
-                return s.strip()
-        except Exception:
-            pass
-    return DEFAULT_SKIN
+    return companion_config.load_preferred_skin()
 
 
 def main() -> int:

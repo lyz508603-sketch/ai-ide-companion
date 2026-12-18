@@ -34,7 +34,7 @@ def parse_args() -> argparse.Namespace:
     cfg = companion_config.load_config()
     parser.add_argument("--host", default=cfg["host"], help="Hub 监听地址")
     parser.add_argument("--port", type=int, default=int(cfg["port"]), help="Hub 监听端口")
-    parser.add_argument("--skin", default=str(cfg["skin"]), help="初始皮肤包 ID（位于 slots/pet/）")
+    parser.add_argument("--skin", default=None, help="初始皮肤 ID（留空则读取用户偏好或默认皮肤）")
     parser.add_argument(
         "--standalone",
         action="store_true",
@@ -89,8 +89,17 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(True)
 
-    slot_loader = SlotLoader(slots_root)
-    pet = PetWindow(slot_loader=slot_loader, skin_id=args.skin)
+    locked_skin = companion_config.get_locked_skin()
+    slot_loader = SlotLoader(
+        slots_root,
+        extra_roots=[companion_config.user_skins_dir()],
+        locked_skin=locked_skin,
+    )
+    initial_skin = companion_config.load_preferred_skin(
+        cli_skin=args.skin,
+        available=slot_loader.list_skins(),
+    )
+    pet = PetWindow(slot_loader=slot_loader, skin_id=initial_skin, locked_skin=locked_skin)
     bridge = _SignalBridge()
 
     def handle_incoming(payload: Dict[str, Any]) -> None:
@@ -101,6 +110,21 @@ def main() -> int:
             pet.close()
             _release_single_instance_mutex(mutex_handle)
             os.execv(sys.executable, [sys.executable] + sys.argv)
+            return
+        if msg_type == "meme":
+            meme_id = str(payload.get("meme_id") or payload.get("meme") or "hiss")
+            pet.play_meme_action(meme_id)
+            return
+        if msg_type == "announce_quota":
+            pet._announce_quota_now()
+            return
+        if msg_type == "show_steps":
+            pet._show_steps_checklist_bubble()
+            return
+        if msg_type == "set_skin":
+            target_skin = str(payload.get("skin") or payload.get("skin_id") or "").strip()
+            if target_skin:
+                pet.set_skin(target_skin, announce=bool(payload.get("notify", True)))
             return
         if msg_type in ("heartbeat", "register", "unregister", "ack"):
             # 注册时可附带窗口定位信息

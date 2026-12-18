@@ -1,11 +1,49 @@
 {
   "_comment": "模板文件：真正安装时由 tools/install_agy2_plugin.ps1 用本机绝对路径替换 {{PYTHON}} 与 {{PLUGIN_DIR}} 后写入目标插件目录。不要手改这里的占位符。",
-  "ai-ide-companion-autostart": {
+  "ai-ide-companion-lifecycle": {
     "SessionStart": [
       {
         "type": "command",
-        "command": "\"{{PYTHON}}\" \"{{PLUGIN_DIR}}\\scripts\\session_start.py\"",
+        "command": "\"{{PYTHON}}\" \"{{PLUGIN_DIR}}\\scripts\\agy_hook.py\"",
         "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "\"{{PYTHON}}\" \"{{PLUGIN_DIR}}\\scripts\\agy_hook.py\"",
+        "timeout": 3
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON}}\" \"{{PLUGIN_DIR}}\\scripts\\agy_hook.py\"",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON}}\" \"{{PLUGIN_DIR}}\\scripts\\agy_hook.py\"",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "\"{{PYTHON}}\" \"{{PLUGIN_DIR}}\\scripts\\agy_hook.py\"",
+        "timeout": 3
       }
     ]
   }

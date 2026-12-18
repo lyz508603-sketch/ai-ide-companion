@@ -52,8 +52,11 @@ def brain_dir() -> Path:
 
 
 def quota_snapshot_file() -> Path:
-    """反重力官方额度快照（agy-powertools 插件写出的文件）。"""
-    return brain_dir().parent / "plugin_data" / "agy-powertools" / "quota-snapshots.json"
+    """可选的自定义外部额度快照路径（默认位于用户数据目录，不依赖任何第三方插件）。"""
+    override = os.environ.get(ENV_PREFIX + "QUOTA_FILE")
+    if override:
+        return Path(override).expanduser()
+    return user_dir() / "quota.json"
 
 
 def skins_dir() -> Path:
@@ -61,6 +64,11 @@ def skins_dir() -> Path:
     if override:
         return Path(override).expanduser()
     return REPO_ROOT / "slots" / "pet"
+
+
+def user_skins_dir() -> Path:
+    """用户自定义皮肤目录（升级安装包不丢失，支持图片/GIF/Live2D 零配置导入）。"""
+    return user_dir() / "skins"
 
 
 def config_file() -> Path:
@@ -77,13 +85,55 @@ def legacy_prefs_file() -> Path:
     return REPO_ROOT / "engine" / ".companion_prefs.json"
 
 
+DEFAULT_SKIN = "zipzippipe-gemini"
+LOCKED_SKIN = DEFAULT_SKIN
+
+
+def active_session_file() -> Path:
+    """Antigravity 生命周期钩子写入的当前活跃会话指针（供 brain_bridge 精准绑定对话）。"""
+    return user_dir() / "active_session.json"
+
+
+def _plugin_paths_file() -> Path:
+    return Path.home() / ".gemini" / "config" / "plugins" / "ai-ide-companion" / "companion_paths.json"
+
+
+def get_locked_skin() -> Optional[str]:
+    """返回显式配置的锁定皮肤 ID；未锁定时返回 None（允许自由换形象）。"""
+    env_lock = os.environ.get(ENV_PREFIX + "LOCK_SKIN")
+    if env_lock is not None:
+        cleaned = env_lock.strip()
+        if not cleaned or cleaned.lower() in ("0", "false", "no", "none", "off"):
+            return None
+        return cleaned
+
+    cfg_lock = _read_json(config_file()).get("locked_skin")
+    if isinstance(cfg_lock, str):
+        cleaned = cfg_lock.strip()
+        return cleaned or None
+
+    # 兼容本机已安装的 Antigravity 插件锁定配置（仅当指向当前仓库时生效）
+    plugin_meta = _read_json(_plugin_paths_file())
+    if plugin_meta:
+        try:
+            plugin_repo = Path(str(plugin_meta.get("repo_root") or "")).resolve()
+            if plugin_repo == REPO_ROOT.resolve():
+                plock = str(plugin_meta.get("locked_skin") or "").strip()
+                if plock:
+                    return plock
+        except OSError:
+            pass
+    return None
+
+
 DEFAULTS: Dict[str, Any] = {
     "host": "127.0.0.1",
     "port": 18765,
-    "skin": "default",
+    "skin": DEFAULT_SKIN,
+    "locked_skin": "",
     "heartbeat_timeout": 15.0,
     "quota_report_interval_min": 30,
-    "budget_5h_tokens": 200_000,
+    "budget_5h_tokens": 1_500_000,
 }
 
 _ENV_KEYS = {
@@ -152,3 +202,26 @@ def resolve_skin(skin_id: Optional[str], available: Optional[list] = None) -> st
     if available:
         return "default" if "default" in available else available[0]
     return skin_id or "default"
+
+
+def load_preferred_skin(
+    cli_skin: Optional[str] = None,
+    available: Optional[list] = None,
+) -> str:
+    """解析启动应加载的皮肤：显式锁定 > 命令行 > 环境变量 > 用户偏好 > config.json > 默认值。"""
+    locked = get_locked_skin()
+    if locked:
+        return resolve_skin(locked, available)
+    if cli_skin and str(cli_skin).strip():
+        return resolve_skin(str(cli_skin).strip(), available)
+    env_skin = os.environ.get(ENV_PREFIX + "SKIN", "").strip()
+    if env_skin:
+        return resolve_skin(env_skin, available)
+    prefs = load_prefs()
+    pref_skin = str(prefs.get("skin") or prefs.get("default_skin") or "").strip()
+    if pref_skin:
+        return resolve_skin(pref_skin, available)
+    cfg_skin = str(_read_json(config_file()).get("skin") or "").strip()
+    if cfg_skin:
+        return resolve_skin(cfg_skin, available)
+    return resolve_skin(DEFAULT_SKIN, available)

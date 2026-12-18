@@ -60,10 +60,12 @@ class PathsTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"AI_IDE_COMPANION_BRAIN_DIR": "/tmp/brain-x"}, clear=False):
             self.assertEqual(config.brain_dir(), Path("/tmp/brain-x"))
 
-    def test_quota_snapshot_lives_next_to_brain(self):
-        with mock.patch.dict(os.environ, {"AI_IDE_COMPANION_BRAIN_DIR": "/tmp/brain-x"}, clear=False):
-            expected = Path("/tmp/plugin_data/agy-powertools/quota-snapshots.json")
-            self.assertEqual(config.quota_snapshot_file(), expected)
+    def test_quota_snapshot_is_self_contained_in_user_dir(self):
+        with mock.patch.dict(os.environ, {"AI_IDE_COMPANION_USER_DIR": "/tmp/aic-user"}, clear=False):
+            os.environ.pop("AI_IDE_COMPANION_QUOTA_FILE", None)
+            self.assertEqual(config.quota_snapshot_file(), Path("/tmp/aic-user/quota.json"))
+        with mock.patch.dict(os.environ, {"AI_IDE_COMPANION_QUOTA_FILE": "/tmp/custom-q.json"}, clear=False):
+            self.assertEqual(config.quota_snapshot_file(), Path("/tmp/custom-q.json"))
 
     def test_skins_dir_points_into_repo(self):
         with mock.patch.dict(os.environ, {}, clear=False):
