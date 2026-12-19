@@ -78,7 +78,7 @@ function resolvePython(explicitPath = "", repoRoot = "") {
   const accept = (label, candidate) => {
     if (!candidate) return "";
     tried.push({ label, path: candidate });
-    return isFile(candidate) && process.platform === "win32" ? candidate : "";
+    return isFile(candidate) ? candidate : "";
   };
 
   if (explicitPath) {
@@ -91,7 +91,7 @@ function resolvePython(explicitPath = "", repoRoot = "") {
   if (fromEnv) return { bin: fromEnv, source: "环境变量 AI_IDE_COMPANION_PYTHON", tried };
 
   if (repoRoot) {
-    for (const name of WINDOWS_NAMES) {
+    for (const name of process.platform === "win32" ? WINDOWS_NAMES : POSIX_NAMES) {
       const bundled = path.join(repoRoot, "runtime", "python", name);
       if (isFile(bundled)) return { bin: bundled, source: "仓库自带 runtime/python", tried };
       tried.push({ label: "仓库自带", path: bundled });
