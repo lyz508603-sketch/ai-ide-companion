@@ -20,10 +20,13 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: 安装测试依赖（Pillow）
+        run: python -m pip install --upgrade Pillow
+
       - name: 语法检查（未安装 PyQt6 也能跑）
         run: |
-          python -m py_compile core/transcript.py engine/config.py engine/pet_menu.py engine/pet_paint.py engine/rig_layout.py engine/hub.py
-          python -m py_compile adapters/antigravity/brain_bridge.py tools/slim_assets.py
+          python -m py_compile core/transcript.py engine/config.py engine/pet_menu.py engine/pet_paint.py engine/rig_layout.py engine/hub_server.py engine/slot_loader.py engine/main.py engine/pet_window.py engine/antigravity_watchdog.py
+          python -m py_compile adapters/antigravity/brain_bridge.py adapters/antigravity-plugin/scripts/agy_hook.py tools/slim_assets.py
 
       - name: Python 单元测试
         run: python -m unittest discover -s tests -v
